@@ -4,13 +4,21 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"time"
 )
+
+var mlProxyClient = &http.Client{Timeout: 30 * time.Second}
 
 // MLProxyHandler proxies requests to the Python ML API running on port 5000.
 func MLProxyHandler(mlAPIURL string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Enable CORS
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		// shortcut: set CORS_ALLOWED_ORIGIN in prod instead of allowing wildcard
+		allowOrigin := os.Getenv("CORS_ALLOWED_ORIGIN")
+		if allowOrigin == "" {
+			allowOrigin = "*"
+		}
+		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -33,8 +41,7 @@ func MLProxyHandler(mlAPIURL string) http.HandlerFunc {
 		}
 		req.Header = r.Header
 
-		client := &http.Client{}
-		resp, err := client.Do(req)
+		resp, err := mlProxyClient.Do(req)
 		if err != nil {
 			http.Error(w, "failed to reach ML API (is it running?)", http.StatusBadGateway)
 			return

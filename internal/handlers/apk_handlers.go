@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,16 @@ func UploadAPKHandler() http.HandlerFunc {
 			return
 		}
 
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
+		// Disclaimer: APK_UPLOAD_MEMORY_MB controls the in-memory multipart buffer
+		// (default 32 MB); larger uploads spill to temp disk files automatically.
+		// Adjust to fit your target APK sizes and available server RAM.
+		maxMemMB := int64(32)
+		if v := strings.TrimSpace(os.Getenv("APK_UPLOAD_MEMORY_MB")); v != "" {
+			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed > 0 {
+				maxMemMB = parsed
+			}
+		}
+		if err := r.ParseMultipartForm(maxMemMB << 20); err != nil {
 			http.Error(w, "invalid multipart form", http.StatusBadRequest)
 			return
 		}

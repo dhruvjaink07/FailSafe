@@ -242,3 +242,10 @@ CREATE TABLE IF NOT EXISTS frontend_status_metrics (
     status_payload JSONB,
     updated_at TIMESTAMP DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_metrics_raw_experiment_id ON metrics_raw (experiment_id);
+CREATE INDEX IF NOT EXISTS idx_metrics_aggregated_experiment_id ON metrics_aggregated (experiment_id);
+CREATE INDEX IF NOT EXISTS idx_backend_metrics_raw_experiment_id ON backend_metrics_raw (experiment_id);
+CREATE INDEX IF NOT EXISTS idx_android_metrics_raw_experiment_id ON android_metrics_raw (experiment_id);
+CREATE INDEX IF NOT EXISTS idx_frontend_metrics_raw_experiment_id ON frontend_metrics_raw (experiment_id);
+CREATE INDEX IF NOT EXISTS idx_experiments_api_key_id ON experiments (api_key_id);

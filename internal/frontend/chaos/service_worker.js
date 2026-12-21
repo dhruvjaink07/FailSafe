@@ -48,8 +48,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') 
         try {
           return await fetch(event.request);
         } catch (err) {
-          // Network error; return fallback
-          return new Response('Network Error', { status: 0, statusText: 'Network Failure' });
+          // Network error; status 0 throws RangeError in new Response()
+          return Response.error();
         }
       })()
     );

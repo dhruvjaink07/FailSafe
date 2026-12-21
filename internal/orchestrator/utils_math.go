@@ -1,39 +1,46 @@
 package orchestrator
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 func percentile(data []int64, p int) int64 {
-	sort.Slice(data, func(i, j int) bool {
-		return data[i] < data[j]
+	if len(data) == 0 {
+		return 0
+	}
+	cp := append([]int64(nil), data...)
+	sort.Slice(cp, func(i, j int) bool {
+		return cp[i] < cp[j]
 	})
 
-	index := (len(data) - 1) * p / 100
-	return data[index]
+	index := (len(cp) - 1) * p / 100
+	if index < 0 {
+		index = 0
+	}
+	if index >= len(cp) {
+		index = len(cp) - 1
+	}
+	return cp[index]
 }
 
 func stddev(data []int64, mean int64) float64 {
+	if len(data) == 0 {
+		return 0
+	}
 	var variance float64
 	for _, v := range data {
 		diff := float64(v - mean)
 		variance += diff * diff
 	}
 	variance /= float64(len(data))
-	return sqrt(variance)
-}
-
-func sqrt(value float64) float64 {
-	if value <= 0 {
-		return 0
-	}
-
-	z := value
-	for i := 0; i < 10; i++ {
-		z -= (z*z - value) / (2 * z)
-	}
-	return z
+	return math.Sqrt(variance)
 }
 
 func meanInt64(data []int64) float64 {
+	if len(data) == 0 {
+		return 0
+	}
 	var sum int64
 	for _, v := range data {
 		sum += v

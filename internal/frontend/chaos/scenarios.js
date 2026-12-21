@@ -42,6 +42,9 @@ class ScenarioLoader {
       return this.scenarios.get(scenarioName);
     }
 
+    if (!/^[a-zA-Z0-9_-]+$/.test(scenarioName)) {
+      throw new Error(`Invalid scenario name: ${scenarioName}`);
+    }
     const filePath = path.join(this.scenarioDir, `${scenarioName}.json`);
     if (!fs.existsSync(filePath)) {
       throw new Error(`Scenario not found: ${filePath}`);
@@ -84,6 +87,9 @@ class ScenarioLoader {
     if (!config) return result;
 
     Object.keys(config).forEach((key) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return;
+      }
       if (typeof config[key] === 'object' && config[key] !== null && !Array.isArray(config[key])) {
         result[key] = this._merge(result[key] || {}, config[key]);
       } else {

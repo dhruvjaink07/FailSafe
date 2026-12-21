@@ -157,6 +157,9 @@ func (o *Orchestrator) GetExperiment(id string) (map[string]interface{}, error) 
 	var allRecoveryDurations []int64
 	var allDowntimeDurations []int64
 	var allFailures int
+	o.mu.Lock()
+	allFailures = o.failures[id]
+	o.mu.Unlock()
 	var anomalyEndpoints []string
 	for intensity, entry := range exp.TimelineHistory {
 		hist := map[string]interface{}{

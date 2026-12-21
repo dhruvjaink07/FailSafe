@@ -51,7 +51,7 @@ class LighthouseProfiler {
     for (const [auditId, key] of Object.entries(metricMap)) {
       const audit = audits[auditId];
       if (audit && audit.numericValue !== undefined) {
-        metrics[key] = Math.round(audit.numericValue);
+        metrics[key] = key === 'cls' ? Number(audit.numericValue.toFixed(4)) : Math.round(audit.numericValue);
       }
     }
 
