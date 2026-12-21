@@ -88,29 +88,26 @@ func (c *Client) Devices() (string, error) {
 	return c.Exec("devices")
 }
 
-// Wait until emulator/device appears in adb list
+// Wait until emulator/device appears in adb list (bounded 60s timeout)
 func (c *Client) WaitForDevice() {
-	for {
-		out, _ := c.Devices()
-
-		// simple check: deviceID present
-		if strings.Contains(out, c.deviceID) {
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		out, err := c.Devices()
+		if err == nil && strings.Contains(out, c.deviceID) {
 			return
 		}
-
 		time.Sleep(1 * time.Second)
 	}
 }
 
-// Wait until Android OS is fully booted
+// Wait until Android OS is fully booted (bounded 180s timeout)
 func (c *Client) WaitForBoot() {
-	for {
-		out, _ := c.GetProp("sys.boot_completed")
-
-		if strings.TrimSpace(out) == "1" {
+	deadline := time.Now().Add(180 * time.Second)
+	for time.Now().Before(deadline) {
+		out, err := c.GetProp("sys.boot_completed")
+		if err == nil && strings.TrimSpace(out) == "1" {
 			return
 		}
-
 		time.Sleep(2 * time.Second)
 	}
 }

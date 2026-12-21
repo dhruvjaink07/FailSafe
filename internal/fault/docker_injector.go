@@ -70,6 +70,8 @@ func (m *DockerInjector) injectCPUStress(config FaultConfig) error {
 
 		if err := cmd.Start(); err != nil {
 			fmt.Println("cpu inject error:", err)
+		} else {
+			go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
 		}
 	}
 
@@ -113,6 +115,8 @@ func (m *DockerInjector) injectMemoryStress(config FaultConfig) error {
 
 		if err := cmd.Start(); err != nil {
 			fmt.Println("memory inject error:", err)
+		} else {
+			go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
 		}
 	}
 

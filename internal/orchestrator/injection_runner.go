@@ -19,6 +19,9 @@ func (o *Orchestrator) runTimeline(id string) {
 	o.mu.Lock()
 	exp := o.experiments[id]
 	o.mu.Unlock()
+	if exp == nil {
+		return
+	}
 	if o.db != nil {
 		_ = o.db.UpdateBaseline(exp)
 	}
@@ -39,6 +42,13 @@ func (o *Orchestrator) runTimeline(id string) {
 	breaking := 0
 
 	for low <= high {
+		o.mu.Lock()
+		cur := o.experiments[id]
+		stopped := cur == nil || cur.State != models.StateRunning
+		o.mu.Unlock()
+		if stopped {
+			return
+		}
 		mid := (low + high) / 2
 		startTime := time.Now()
 
@@ -137,6 +147,10 @@ func (o *Orchestrator) runStaticFault(id string) {
 
 	o.mu.Lock()
 	exp := o.experiments[id]
+	if exp == nil {
+		o.mu.Unlock()
+		return
+	}
 	exp.FaultStartedAt = time.Now()
 	o.mu.Unlock()
 

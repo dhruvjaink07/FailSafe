@@ -266,6 +266,7 @@ func StartPreviewHandler() func(w http.ResponseWriter, r *http.Request) {
 			if err := ffmpegCmd.Start(); err != nil {
 				log.Printf("preview: ffmpeg start error: %v", err)
 				_ = adbCmd.Process.Kill()
+				_ = adbCmd.Wait()
 				cancel()
 				return
 			}
@@ -292,6 +293,12 @@ func StartPreviewHandler() func(w http.ResponseWriter, r *http.Request) {
 				n, err := reader.Read(chunk)
 				if n > 0 {
 					nalBuf = append(nalBuf, chunk[:n]...)
+					const maxNALBuf = 8 << 20
+					if len(nalBuf) > maxNALBuf {
+						log.Printf("preview: nalBuf exceeded %d bytes, dropping buffer", maxNALBuf)
+						nalBuf = nalBuf[:0]
+						continue
+					}
 					// extract NAL units
 					for {
 						idx := findStartCode(nalBuf)

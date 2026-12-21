@@ -70,7 +70,10 @@ func (m *Manager) run(args ...string) (string, error) {
 
 	err := cmd.Run()
 	if err != nil {
-		return "", errors.New(stderr.String())
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", errors.New(msg)
+		}
+		return "", err
 	}
 
 	return strings.TrimSpace(out.String()), nil
@@ -120,7 +123,12 @@ func (m *Manager) ContainerExists(name string) (bool, error) {
 		return false, err
 	}
 
-	return out == name, err
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Check if container is running
@@ -315,10 +323,7 @@ func (m *Manager) StreamContainerLogs(name string, tail int, follow bool) (io.Re
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = cmd.StderrPipe()
-	if err != nil {
-		return nil, nil, err
-	}
+	cmd.Stderr = io.Discard
 
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
