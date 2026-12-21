@@ -1,10 +1,25 @@
 package adb
 
 import (
+	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var (
+	safeAndroidNameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	safeActivityRe    = regexp.MustCompile(`^[a-zA-Z0-9._$]+$`)
+	safeDumpsysArgRe  = regexp.MustCompile(`^[a-zA-Z0-9._ -]+$`)
+)
+
+func validateShellToken(label, val string, re *regexp.Regexp) error {
+	if val == "" || !re.MatchString(val) {
+		return fmt.Errorf("invalid %s: %q", label, val)
+	}
+	return nil
+}
 
 // Client represents a single ADB connection to a specific device/emulator
 type Client struct {
@@ -114,6 +129,12 @@ func (c *Client) Install(apkPath string) error {
 // pkg: com.example.app
 // activity: .MainActivity
 func (c *Client) Launch(pkg, activity string) error {
+	if err := validateShellToken("package", pkg, safeAndroidNameRe); err != nil {
+		return err
+	}
+	if err := validateShellToken("activity", activity, safeActivityRe); err != nil {
+		return err
+	}
 	cmd := "am start -n " + pkg + "/" + activity
 	_, err := c.Shell(cmd)
 	return err
@@ -121,18 +142,30 @@ func (c *Client) Launch(pkg, activity string) error {
 
 // Force stop app (simulate crash/kill)
 func (c *Client) ForceStop(pkg string) error {
+	if err := validateShellToken("package", pkg, safeAndroidNameRe); err != nil {
+		return err
+	}
 	_, err := c.Shell("am force-stop " + pkg)
 	return err
 }
 
 // Clear app data (fresh state)
 func (c *Client) ClearData(pkg string) error {
+	if err := validateShellToken("package", pkg, safeAndroidNameRe); err != nil {
+		return err
+	}
 	_, err := c.Shell("pm clear " + pkg)
 	return err
 }
 
 // Revoke runtime permission for the app.
 func (c *Client) RevokePermission(pkg, permission string) error {
+	if err := validateShellToken("package", pkg, safeAndroidNameRe); err != nil {
+		return err
+	}
+	if err := validateShellToken("permission", permission, safeAndroidNameRe); err != nil {
+		return err
+	}
 	_, err := c.Shell("pm revoke " + pkg + " " + permission)
 	return err
 }
@@ -145,6 +178,9 @@ func (c *Client) SendHome() error {
 
 // Bring app to foreground using launcher intent.
 func (c *Client) BringToForeground(pkg string) error {
+	if err := validateShellToken("package", pkg, safeAndroidNameRe); err != nil {
+		return err
+	}
 	_, err := c.Shell("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1")
 	return err
 }
@@ -183,6 +219,9 @@ func (c *Client) EnableData() error {
 
 // Get system property (used for boot check)
 func (c *Client) GetProp(key string) (string, error) {
+	if err := validateShellToken("property", key, safeAndroidNameRe); err != nil {
+		return "", err
+	}
 	return c.Shell("getprop " + key)
 }
 
@@ -194,5 +233,8 @@ func (c *Client) Logcat() (string, error) {
 // Get system diagnostics
 // Example: memory, activity, cpu
 func (c *Client) Dumpsys(service string) (string, error) {
+	if err := validateShellToken("dumpsys service", service, safeDumpsysArgRe); err != nil {
+		return "", err
+	}
 	return c.Shell("dumpsys " + service)
 }

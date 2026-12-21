@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+*.sql
+*.sql.gz
+scratch/
+uploads/
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.DS_Store
+docs/site/

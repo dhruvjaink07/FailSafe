@@ -39,10 +39,14 @@ func SignupHandler(db UserStore) http.HandlerFunc {
 			http.Error(w, "email and password required", http.StatusBadRequest)
 			return
 		}
-		hashed, _ := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if err != nil {
+			http.Error(w, "failed to process password", http.StatusInternalServerError)
+			return
+		}
 		id, err := db.CreateUser(req.Email, req.Name, string(hashed), "engineer")
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "failed to create user", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -73,7 +77,8 @@ func SigninHandler(db UserStore) http.HandlerFunc {
 
 		secret := os.Getenv("JWT_SECRET")
 		if secret == "" {
-			secret = "dev-secret"
+			http.Error(w, "server auth misconfigured: JWT_SECRET not set", http.StatusInternalServerError)
+			return
 		}
 
 		claims := jwt.MapClaims{"sub": user.ID, "role": user.Role, "exp": time.Now().Add(24 * time.Hour).Unix()}
@@ -111,14 +116,20 @@ func JWTMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		tokenStr := auth[len(prefix):]
 		secret := os.Getenv("JWT_SECRET")
 		if secret == "" {
-			secret = "dev-secret"
+			http.Error(w, "server auth misconfigured: JWT_SECRET not set", http.StatusInternalServerError)
+			return
 		}
-		token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, errors.New("unexpected signing method")
-			}
-			return []byte(secret), nil
-		})
+		token, err := jwt.Parse(
+			tokenStr,
+			func(t *jwt.Token) (interface{}, error) {
+				if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+					return nil, errors.New("unexpected signing method")
+				}
+				return []byte(secret), nil
+			},
+			jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+			jwt.WithExpirationRequired(),
+		)
 		if err != nil || !token.Valid {
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return

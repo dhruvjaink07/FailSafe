@@ -68,9 +68,8 @@ func main() {
 	startRoles := []string{"engineer", "admin"}
 	metricsRoles := []string{"viewer", "engineer", "admin"}
 	keyCreateRoles := []string{"engineer", "admin"}
-	// Temporarily disable API key middleware: make wrap a pass-through.
 	wrap := func(action string, roles []string, next http.HandlerFunc) http.HandlerFunc {
-		return next
+		return handlers.RequireAPIKey(db, roles, action, next)
 	}
 	_ = keyCreateRoles
 	// API key creation supports optional JWT auth for user-owned keys
@@ -128,13 +127,15 @@ func main() {
 	http.HandleFunc("/experiments/history/count", wrap("read_metrics_history", metricsRoles, handlers.ExperimentHistoryCountHandler(orch)))
 	http.HandleFunc("/experiments/history/detail", wrap("read_metrics_history", metricsRoles, handlers.ExperimentHistoryDetailHandler(orch)))
 
-	log.Println("Server running on 127.0.0.1:8000")
-	log.Fatal(http.ListenAndServe("127.0.0.1:8000", nil))
-	srv := &http.Server{Addr: ":8000"}
+	srv := &http.Server{
+		Addr:              "127.0.0.1:8000",
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	// Run server in background
 	go func() {
-		log.Println("Server running on :8000")
+		log.Println("Server running on 127.0.0.1:8000")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("ListenAndServe(): %v", err)
 		}

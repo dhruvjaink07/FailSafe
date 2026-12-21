@@ -5,10 +5,11 @@ REST API for the Failsafe ML Pipeline. Serves inference and explainability resul
 to the frontend and Go orchestrator.
 """
 
+import os
+import json
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 import pandas as pd
-import json
 
 from .infer import predict, forecast
 from .explain import explain_global, explain_local
@@ -47,8 +48,8 @@ def load_env():
         if not found:
             log.write("ERROR: No .env file found in any searched path!\n")
         
-        db_url = os.environ.get("DB_URL", "NOT_SET")
-        log.write(f"DB_URL is now: {db_url[:20]}...\n")
+        db_configured = "DB_URL" in os.environ and bool(os.environ.get("DB_URL"))
+        log.write(f"DB_URL configured: {db_configured}\n")
 
 load_env()
 
@@ -167,7 +168,7 @@ def get_explain_global():
 
 
 @app.route("/api/explain/local", methods=["GET"])
-def explain_local():
+def get_explain_local():
     """Get local SHAP explanation for a specific experiment ID."""
     exp_id = request.args.get("id")
     if not exp_id:
@@ -200,4 +201,7 @@ def explain_local():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    host = os.environ.get("ML_API_HOST", "127.0.0.1")
+    port = int(os.environ.get("ML_API_PORT", "5000"))
+    debug = os.environ.get("ML_API_DEBUG", "false").lower() in ("1", "true")
+    app.run(host=host, port=port, debug=debug)

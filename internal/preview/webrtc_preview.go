@@ -90,6 +90,12 @@ func StartPreviewHandler() func(w http.ResponseWriter, r *http.Request) {
 			httpError(w, "invalid json", 400)
 			return
 		}
+		device := strings.TrimSpace(req.Device)
+		if device != "" && !safeADBDeviceRe.MatchString(device) {
+			httpError(w, "invalid device identifier", 400)
+			return
+		}
+		req.Device = device
 
 		// Create a new PeerConnection
 		peerConnection, err := webrtc.NewPeerConnection(webrtc.Configuration{})

@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/dhruvjaink07/failsafe/internal/models"
 	"github.com/dhruvjaink07/failsafe/internal/orchestrator"
 )
+
+var safeScenarioPresetRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 type StartRequest struct {
 	FaultType         string
@@ -280,8 +283,15 @@ func applyScenarioPreset(req *StartRequest) error {
 	if preset == "" {
 		return nil
 	}
+	if !safeScenarioPresetRe.MatchString(preset) {
+		return fmt.Errorf("invalid scenario preset %q", preset)
+	}
 
-	path := filepath.Join("configs", "scenarios", "android", preset+".json")
+	baseDir := filepath.Clean(filepath.Join("configs", "scenarios", "android"))
+	path := filepath.Clean(filepath.Join(baseDir, preset+".json"))
+	if !strings.HasPrefix(path, baseDir+string(os.PathSeparator)) {
+		return fmt.Errorf("invalid scenario preset %q", preset)
+	}
 	buf, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("failed to load scenario preset %q: %w", preset, err)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -73,10 +74,25 @@ func RequireAPIKey(store APIKeyStore, allowedRoles []string, action string, next
 }
 
 func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerFunc {
-	_ = bootstrapToken
+	expectedBootstrap := strings.TrimSpace(bootstrapToken)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		apiCtx, hasAuth := APIContextFromRequest(r)
+		authorized := false
+		if hasAuth && roleAllowed(apiCtx.Role, []string{"admin"}) {
+			authorized = true
+		} else if expectedBootstrap != "" {
+			provided := strings.TrimSpace(r.Header.Get("x-bootstrap-token"))
+			if len(provided) == len(expectedBootstrap) && subtle.ConstantTimeCompare([]byte(provided), []byte(expectedBootstrap)) == 1 {
+				authorized = true
+			}
+		}
+		if !authorized {
+			http.Error(w, "unauthorized: admin JWT or valid x-bootstrap-token required", http.StatusUnauthorized)
 			return
 		}
 
@@ -93,15 +109,14 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			return
 		}
 
-		apiCtx, _ := APIContextFromRequest(r)
 		ownerID := apiCtx.UserID
 		raw, err := store.CreateAPIKey(env, role, req.Name, ownerID)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "failed to create api key", http.StatusBadRequest)
 			return
 		}
 
-		log.Printf("api_key_id=public endpoint=%s timestamp=%s action=create_api_key env=%s role=%s", r.URL.Path, time.Now().UTC().Format(time.RFC3339), env, role)
+		log.Printf("api_key_id=%s endpoint=%s timestamp=%s action=create_api_key env=%s role=%s", apiCtx.UserID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), env, role)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"api_key": raw})
 	}

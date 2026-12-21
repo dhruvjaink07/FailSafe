@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/dhruvjaink07/failsafe/internal/models"
 )
+
+var safeExperimentIDRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func FrontendMetricsHandler(o ExperimentService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -44,10 +47,10 @@ func FrontendMetricsHandler(o ExperimentService) http.HandlerFunc {
 			if len(b.Metrics) > 0 {
 				id = b.Metrics[0].ExperimentID
 			}
-			if id == "" {
+			if id == "" || !safeExperimentIDRe.MatchString(id) {
 				id = "unknown"
 			}
-			fname := filepath.Join(outDir, id+"-controller-ingest-"+time.Now().Format("20060102-150405")+".json")
+			fname := filepath.Join(outDir, filepath.Base(id)+"-controller-ingest-"+time.Now().Format("20060102-150405")+".json")
 			if data, err := json.MarshalIndent(b, "", "  "); err == nil {
 				_ = os.WriteFile(fname, data, 0o644)
 			}

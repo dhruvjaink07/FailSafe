@@ -1,11 +1,17 @@
 package monitoring
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/dhruvjaink07/failsafe/internal/android/adb"
 	"github.com/dhruvjaink07/failsafe/internal/models"
+)
+
+var (
+	safePkgRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	safePIDRe = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // AndroidMonitor observes app/system behavior via ADB
@@ -64,7 +70,7 @@ func (m *AndroidMonitor) readStructuredEvents() []LogEvent {
 	timeAnchor := m.lastLogAt.Format("2006-01-02 15:04:05.000")
 	raw := ""
 
-	if pid, ok := m.getAppPID(); ok {
+	if pid, ok := m.getAppPID(); ok && safePIDRe.MatchString(pid) {
 		out, err := m.adb.Shell("logcat -d --pid=" + pid + " -T \"" + timeAnchor + "\"")
 		if err == nil {
 			raw = out
@@ -72,9 +78,16 @@ func (m *AndroidMonitor) readStructuredEvents() []LogEvent {
 	}
 
 	if strings.TrimSpace(raw) == "" {
-		out, err := m.adb.Shell("logcat -d -T \"" + timeAnchor + "\" | grep " + m.pkg)
+		out, err := m.adb.Shell("logcat -d -T \"" + timeAnchor + "\"")
 		if err == nil {
-			raw = out
+			var filtered strings.Builder
+			for _, line := range strings.Split(out, "\n") {
+				if strings.Contains(line, m.pkg) {
+					filtered.WriteString(line)
+					filtered.WriteByte('\n')
+				}
+			}
+			raw = filtered.String()
 		}
 	}
 
@@ -83,13 +96,16 @@ func (m *AndroidMonitor) readStructuredEvents() []LogEvent {
 }
 
 func (m *AndroidMonitor) getAppPID() (string, bool) {
+	if !safePkgRe.MatchString(m.pkg) {
+		return "", false
+	}
 	out, err := m.adb.Shell("pidof " + m.pkg)
 	if err != nil {
 		return "", false
 	}
 
 	pids := strings.Fields(strings.TrimSpace(out))
-	if len(pids) == 0 {
+	if len(pids) == 0 || !safePIDRe.MatchString(pids[0]) {
 		return "", false
 	}
 
@@ -142,13 +158,18 @@ func (m *AndroidMonitor) IsAppRunning() bool {
 
 // Simple CPU snapshot
 func (m *AndroidMonitor) CPU() string {
-
-	out, err := m.adb.Shell("top -n 1 | grep " + m.pkg)
+	out, err := m.adb.Shell("top -n 1")
 	if err != nil {
 		return ""
 	}
-
-	return out
+	var filtered strings.Builder
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, m.pkg) {
+			filtered.WriteString(line)
+			filtered.WriteByte('\n')
+		}
+	}
+	return filtered.String()
 }
 
 func (m *AndroidMonitor) Start(id string, endpoints []string) {
