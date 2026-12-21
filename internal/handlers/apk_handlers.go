@@ -39,7 +39,7 @@ func UploadAPKHandler() http.HandlerFunc {
 			return
 		}
 
-		if err := r.ParseMultipartForm(1024 << 20); err != nil {
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			http.Error(w, "invalid multipart form", http.StatusBadRequest)
 			return
 		}
@@ -69,6 +69,10 @@ func UploadAPKHandler() http.HandlerFunc {
 		if ext == "" {
 			ext = ".apk"
 		}
+		if ext != ".apk" {
+			http.Error(w, "only .apk files are allowed", http.StatusBadRequest)
+			return
+		}
 		dstPath := filepath.Join(baseDir, id+ext)
 
 		dst, err := os.Create(dstPath)
@@ -92,7 +96,7 @@ func UploadAPKHandler() http.HandlerFunc {
 		pkg, activity, err := extractAPKMetadata(dstPath, client)
 		if err != nil {
 			_ = os.Remove(dstPath)
-			http.Error(w, "failed to extract apk metadata: "+err.Error(), http.StatusBadRequest)
+			http.Error(w, "failed to extract apk metadata", http.StatusBadRequest)
 			return
 		}
 
@@ -111,7 +115,6 @@ func UploadAPKHandler() http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"id":       id,
 			"apk":      id,
-			"path":     dstPath,
 			"package":  pkg,
 			"activity": activity,
 		})

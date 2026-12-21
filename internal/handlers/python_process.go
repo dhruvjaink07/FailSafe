@@ -16,10 +16,11 @@ var (
 	pythonCmdMu sync.Mutex
 	pythonCmd   *exec.Cmd
 	// supervision control
-	superviseOnce sync.Once
-	superviseStop chan struct{}
-	shutdownReq   bool
-	superviseMu   sync.Mutex
+	superviseOnce     sync.Once
+	superviseStopOnce sync.Once
+	superviseStop     chan struct{}
+	shutdownReq       bool
+	superviseMu       sync.Mutex
 )
 
 // EnsurePythonServer starts the Python gRPC server as a supervised subprocess.
@@ -184,13 +185,11 @@ func StopPythonServer() error {
 	shutdownReq = true
 	superviseMu.Unlock()
 
-	// signal supervisor to stop
+	// signal supervisor to stop safely (prevents double-close panic)
 	if superviseStop != nil {
-		select {
-		case <-superviseStop:
-		default:
+		superviseStopOnce.Do(func() {
 			close(superviseStop)
-		}
+		})
 	}
 
 	pythonCmdMu.Lock()

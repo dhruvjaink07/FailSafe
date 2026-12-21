@@ -166,9 +166,10 @@ func (o *Orchestrator) StreamBackendLogs(apiKeyID, experimentID string, tail int
 		return err
 	}
 
-	// Ensure command killed when done
+	// Ensure command killed and reaped when done
 	defer func() {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		rc.Close()
 	}()
 

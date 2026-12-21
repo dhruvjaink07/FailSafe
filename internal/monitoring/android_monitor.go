@@ -3,6 +3,8 @@ package monitoring
 import (
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dhruvjaink07/failsafe/internal/android/adb"
@@ -16,11 +18,13 @@ var (
 
 // AndroidMonitor observes app/system behavior via ADB
 type AndroidMonitor struct {
+	mu               sync.Mutex
+	started          bool
 	adb              *adb.Client
 	pkg              string
 	callback         func(EventType, models.MetricSample)
 	stop             chan struct{}
-	currentIntensity int
+	currentIntensity atomic.Int64
 	previousState    string
 	healthyStreak    int
 	unhealthyActive  bool
@@ -29,7 +33,7 @@ type AndroidMonitor struct {
 
 // SetIntensity implements [MonitorInterface].
 func (m *AndroidMonitor) SetIntensity(i int) {
-	m.currentIntensity = i
+	m.currentIntensity.Store(int64(i))
 }
 
 // Constructor
@@ -173,6 +177,15 @@ func (m *AndroidMonitor) CPU() string {
 }
 
 func (m *AndroidMonitor) Start(id string, endpoints []string) {
+	m.mu.Lock()
+	if m.started {
+		m.mu.Unlock()
+		return
+	}
+	m.started = true
+	stopCh := make(chan struct{})
+	m.stop = stopCh
+	m.mu.Unlock()
 
 	go func() {
 		_, _ = m.adb.Shell("logcat -c")
@@ -240,7 +253,7 @@ func (m *AndroidMonitor) Start(id string, endpoints []string) {
 					Warning:        hasWarning,
 					ANR:            anr,
 					AppState:       state,
-					Intensity:      m.currentIntensity,
+					Intensity:      int(m.currentIntensity.Load()),
 				}
 
 				event := EventType("sample")
@@ -267,9 +280,11 @@ func (m *AndroidMonitor) Start(id string, endpoints []string) {
 
 				m.previousState = state
 
-				m.callback(event, sample)
+				if m.callback != nil {
+					m.callback(event, sample)
+				}
 
-			case <-m.stop:
+			case <-stopCh:
 				return
 			}
 		}
@@ -312,7 +327,15 @@ func (m *AndroidMonitor) appLifecycleState() string {
 }
 
 func (m *AndroidMonitor) Stop() {
-	close(m.stop)
+	m.mu.Lock()
+	if !m.started {
+		m.mu.Unlock()
+		return
+	}
+	m.started = false
+	ch := m.stop
+	m.mu.Unlock()
+	close(ch)
 }
 
 func classifyCrash(message string) (string, string) {

@@ -60,7 +60,9 @@ func (o *Orchestrator) setupAndroid(id string, options *AndroidRunOptions, app *
 		return nil, err
 	}
 
+	o.mu.Lock()
 	o.androidClients[id] = adbClient
+	o.mu.Unlock()
 
 	return adbClient, nil
 }

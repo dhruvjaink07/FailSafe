@@ -18,9 +18,6 @@ func HealthHandler() http.HandlerFunc {
 			return
 		}
 
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("OK"))
-		// Basic health
 		status := map[string]interface{}{"server": "ok"}
 
 		// If a python grpc address is configured, check its health too.
@@ -28,14 +25,15 @@ func HealthHandler() http.HandlerFunc {
 		if v := os.Getenv("PYTHON_GRPC_ADDR"); v != "" {
 			addr = v
 		}
+		code := http.StatusOK
 		if err := checkPythonHealth(r.Context(), addr, 1*time.Second); err != nil {
 			status["python"] = map[string]interface{}{"status": "unhealthy", "error": err.Error()}
-			w.WriteHeader(http.StatusServiceUnavailable)
+			code = http.StatusServiceUnavailable
 		} else {
 			status["python"] = map[string]interface{}{"status": "ok"}
-			w.WriteHeader(http.StatusOK)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(status)
 	}
 }

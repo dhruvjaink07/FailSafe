@@ -7,8 +7,33 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 )
+
+func allowedAPKPath(raw string) (string, error) {
+	cleaned := filepath.Clean(strings.TrimSpace(raw))
+	if strings.ToLower(filepath.Ext(cleaned)) != ".apk" {
+		return "", fmt.Errorf("only .apk files are allowed")
+	}
+	absPath, err := filepath.Abs(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("invalid apk path")
+	}
+	baseDir := strings.TrimSpace(os.Getenv("APK_UPLOAD_DIR"))
+	if baseDir == "" {
+		baseDir = filepath.Join("uploads", "apks")
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("invalid upload directory")
+	}
+	if !strings.HasPrefix(absPath, absBase+string(os.PathSeparator)) {
+		return "", fmt.Errorf("apk path must be inside upload directory")
+	}
+	return absPath, nil
+}
 
 func runAAPT(apkPath string) (string, error) {
 	if _, err := os.Stat(apkPath); err != nil {
@@ -72,9 +97,9 @@ func handleAAAPT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apkPath := r.URL.Query().Get("apk")
-	if strings.TrimSpace(apkPath) == "" {
-		http.Error(w, "apk query parameter required", http.StatusBadRequest)
+	apkPath, err := allowedAPKPath(r.URL.Query().Get("apk"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -109,7 +134,15 @@ func main() {
 	http.HandleFunc("/health", handleHealth)
 	http.HandleFunc("/aapt", handleAAAPT)
 
-	addr := ":9090"
+	addr := strings.TrimSpace(os.Getenv("EXECUTOR_ADDR"))
+	if addr == "" {
+		addr = "127.0.0.1:9090"
+	}
+	srv := &http.Server{
+		Addr:              addr,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	log.Printf("Android executor listening on %s\n", addr)
-	log.Fatal(http.ListenAndServe(addr, nil))
+	log.Fatal(srv.ListenAndServe())
 }

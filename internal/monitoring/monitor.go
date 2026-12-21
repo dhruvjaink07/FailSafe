@@ -2,6 +2,8 @@ package monitoring
 
 import (
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dhruvjaink07/failsafe/internal/docker"
@@ -26,6 +28,8 @@ type MonitorInterface interface {
 }
 
 type Monitor struct {
+	mu       sync.Mutex
+	started  bool
 	stopChan chan struct{}
 
 	consecutiveErr map[string]int
@@ -35,8 +39,9 @@ type Monitor struct {
 
 	dockerManager *docker.Manager
 	containers    []string
+	httpClient    *http.Client
 
-	CurrentIntensity int
+	currentIntensity atomic.Int64
 }
 
 func NewMonitor(
@@ -46,32 +51,41 @@ func NewMonitor(
 ) *Monitor {
 
 	return &Monitor{
-		stopChan:       make(chan struct{}),
 		callback:       cb,
 		dockerManager:  dm,
 		containers:     containers,
+		httpClient:     &http.Client{Timeout: 500 * time.Millisecond},
 		consecutiveErr: make(map[string]int),
 		isDown:         make(map[string]bool),
 	}
 }
 
 func (m *Monitor) SetIntensity(i int) {
-	m.CurrentIntensity = i
+	m.currentIntensity.Store(int64(i))
 }
 
 func (m *Monitor) Start(experimentID string, endpoints []string) {
+	m.mu.Lock()
+	if m.started {
+		m.mu.Unlock()
+		return
+	}
+	m.started = true
+	stopChan := make(chan struct{})
+	m.stopChan = stopChan
+	m.mu.Unlock()
 
-	ticker := time.NewTicker(500 * time.Millisecond) // IMPROVED PRECISION
+	ticker := time.NewTicker(500 * time.Millisecond)
 
 	go func() {
+		defer ticker.Stop()
 		for {
 			select {
 
 			case <-ticker.C:
 				m.collect(experimentID, endpoints)
 
-			case <-m.stopChan:
-				ticker.Stop()
+			case <-stopChan:
 				return
 			}
 		}
@@ -113,8 +127,9 @@ func (m *Monitor) collect(experimentID string, endpoints []string) {
 		totalMemPercent /= containerCount
 	}
 
-	client := &http.Client{
-		Timeout: 500 * time.Millisecond,
+	client := m.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 500 * time.Millisecond}
 	}
 
 	for _, url := range endpoints {
@@ -152,7 +167,7 @@ func (m *Monitor) collect(experimentID string, endpoints []string) {
 			ContainerMemPercent: totalMemPercent,
 			ContainerNetIO:      totalNetIO,
 			ContainerBlockIO:    totalBlockIO,
-			Intensity:           m.CurrentIntensity,
+			Intensity:           int(m.currentIntensity.Load()),
 		}
 
 		// always emit sample
@@ -201,7 +216,15 @@ func (m *Monitor) collect(experimentID string, endpoints []string) {
 }
 
 func (m *Monitor) Stop() {
-	close(m.stopChan)
+	m.mu.Lock()
+	if !m.started {
+		m.mu.Unlock()
+		return
+	}
+	m.started = false
+	ch := m.stopChan
+	m.mu.Unlock()
+	close(ch)
 }
 
 func (m *Monitor) getBaselineP95(endpoint string) int64 {
