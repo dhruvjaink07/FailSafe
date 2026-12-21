@@ -365,7 +365,8 @@ func (p *Postgres) getBackendRawMetricsForHistory(experimentID string) ([]map[st
 			COALESCE(container_memory, 0)
 		FROM backend_metrics_raw
 		WHERE experiment_id = $1::uuid
-		ORDER BY id ASC
+		ORDER BY id DESC
+		LIMIT 500
 	`, experimentID)
 	if err != nil {
 		return nil, err
@@ -420,7 +421,8 @@ func (p *Postgres) getAndroidRawMetricsForHistory(experimentID string) ([]map[st
 			COALESCE(intensity, 0)
 		FROM android_metrics_raw
 		WHERE experiment_id = $1::uuid
-		ORDER BY id ASC
+		ORDER BY id DESC
+		LIMIT 500
 	`, experimentID)
 	if err != nil {
 		return nil, err
