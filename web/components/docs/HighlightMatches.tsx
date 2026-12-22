@@ -21,8 +21,9 @@ export default function HighlightMatches() {
       if (!parent) return
       parent.replaceChild(document.createTextNode(m.textContent || ''), m)
     })
+    root.normalize()
 
-    const needle = q.trim()
+    const needle = q.trim().slice(0, 200)
     if (!needle) return
 
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null)

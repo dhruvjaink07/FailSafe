@@ -1,18 +1,19 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Menu, X, Shield } from "lucide-react"
 import {
-  LayoutDashboard,
+  BookOpen,
   FlaskConical,
   History,
-  BarChart3,
+  LayoutDashboard,
+  Menu,
   ScrollText,
   Server,
   Settings,
-  Brain,
+  Shield,
+  X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -24,13 +25,23 @@ const navigation = [
   { name: "History", href: "/experiments/history", icon: History },
   { name: "Logs", href: "/logs", icon: ScrollText },
   { name: "Environment", href: "/environment", icon: Server },
-  // ML Insights moved to Dashboard; removed standalone nav entry
+  { name: "Docs", href: "/docs", icon: BookOpen },
   { name: "Settings", href: "/settings", icon: Settings },
 ]
 
 export function MobileSidebar() {
   const [isOpen, setIsOpen] = useState(false)
   const pathname = usePathname()
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [isOpen])
+
   let activeHref =
     navigation
       .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
@@ -42,7 +53,6 @@ export function MobileSidebar() {
 
   return (
     <>
-      {/* Mobile Header */}
       <header className="fixed left-0 right-0 top-0 z-50 flex h-14 items-center justify-between border-b border-border bg-background px-4 lg:hidden">
         <div className="flex items-center gap-2">
           <Button
@@ -50,9 +60,10 @@ export function MobileSidebar() {
             size="icon"
             onClick={() => setIsOpen(true)}
             className="h-9 w-9"
+            aria-label="Open navigation menu"
+            aria-expanded={isOpen}
           >
             <Menu className="h-5 w-5" />
-            <span className="sr-only">Open menu</span>
           </Button>
           <Shield className="h-5 w-5 text-primary" />
           <span className="font-semibold">FailSafe</span>
@@ -60,19 +71,21 @@ export function MobileSidebar() {
         <ThemeToggle />
       </header>
 
-      {/* Overlay */}
       {isOpen && (
         <div
           className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm lg:hidden"
+          aria-hidden="true"
           onClick={() => setIsOpen(false)}
         />
       )}
 
-      {/* Drawer */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation menu"
         className={cn(
           "fixed left-0 top-0 z-50 h-full w-64 transform border-r border-border bg-background transition-transform duration-200 ease-in-out lg:hidden",
-          isOpen ? "translate-x-0" : "-translate-x-full"
+          isOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"
         )}
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-4">
@@ -85,13 +98,13 @@ export function MobileSidebar() {
             size="icon"
             onClick={() => setIsOpen(false)}
             className="h-9 w-9"
+            aria-label="Close navigation menu"
           >
             <X className="h-5 w-5" />
-            <span className="sr-only">Close menu</span>
           </Button>
         </div>
 
-        <nav className="p-4">
+        <nav className="p-4" aria-label="Mobile navigation">
           <ul className="space-y-1">
             {navigation.map((item) => {
               const isActive = item.href === activeHref
@@ -100,6 +113,7 @@ export function MobileSidebar() {
                   <Link
                     href={item.href}
                     onClick={() => setIsOpen(false)}
+                    aria-current={isActive ? "page" : undefined}
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                       isActive
@@ -107,7 +121,7 @@ export function MobileSidebar() {
                         : "text-muted-foreground hover:bg-accent hover:text-foreground"
                     )}
                   >
-                    <item.icon className="h-4 w-4" />
+                    <item.icon className="h-4 w-4" aria-hidden="true" />
                     {item.name}
                   </Link>
                 </li>

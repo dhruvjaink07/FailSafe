@@ -69,7 +69,7 @@ function MetricsPageContent() {
           const next = data[0].id
           setSelectedExperiment(next)
           setExperimentInput(next)
-          router.replace(`/metrics?id=${next}`)
+          router.replace(`/metrics?id=${encodeURIComponent(next)}`)
           return
         }
 
@@ -85,7 +85,7 @@ function MetricsPageContent() {
             const next = options[0].id
             setSelectedExperiment(next)
             setExperimentInput(next)
-            router.replace(`/metrics?id=${next}`)
+            router.replace(`/metrics?id=${encodeURIComponent(next)}`)
 
             // Attempt autodetection of platform via history detail when experiments list is empty
             try {
@@ -267,7 +267,7 @@ function MetricsPageContent() {
                         onValueChange={async (value) => {
                           setSelectedExperiment(value)
                           setExperimentInput(value)
-                          router.replace(`/metrics?id=${value}`)
+                          router.replace(`/metrics?id=${encodeURIComponent(value)}`)
                           await inferPlatformFor(value)
                           // Immediately request metrics for the newly selected experiment
                           fetchMetrics().catch(() => {})

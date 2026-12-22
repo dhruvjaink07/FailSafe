@@ -763,6 +763,12 @@ export default function LiveExperimentPage({ params }: { params: Promise<{ id: s
     }
 
     try {
+      if (swrError) {
+        const parsed = parseError(swrError)
+        setConnection("disconnected")
+        setErrorMessage(parsed.message)
+        return
+      }
       if (swrData) {
         const statusRes = (swrData as any).status
         const metricsPayload = (swrData as any).metrics
@@ -1599,7 +1605,7 @@ export default function LiveExperimentPage({ params }: { params: Promise<{ id: s
                     )
                   })()
                 ) : (
-                  <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs text-muted-foreground">{JSON.stringify(metrics.data, null, 2)}</pre>
+                  <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs text-muted-foreground">{JSON.stringify(metrics, null, 2)}</pre>
                 )}
               </CardContent>
             </Card>

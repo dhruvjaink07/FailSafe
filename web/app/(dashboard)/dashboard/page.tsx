@@ -49,12 +49,11 @@ export default function MLInsightsPage() {
   const [explanations, setExplanations] = useState<Explanation[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:5000"
   const CACHE_TTL = Number(process.env.NEXT_PUBLIC_CACHE_TTL_MS) || 60_000
 
   useEffect(() => {
+    const controller = new AbortController()
     async function loadData() {
-      // Try cache first
       try {
         const cachedPred = getCached<Prediction[]>("ml:predictions", CACHE_TTL)
         const cachedFor = getCached<Forecast[]>("ml:forecasts", CACHE_TTL)
@@ -69,9 +68,9 @@ export default function MLInsightsPage() {
         }
 
         const [predRes, forecastRes, explRes] = await Promise.all([
-          fetch(`${API_BASE}/api/predict/latest?limit=15`),
-          fetch(`${API_BASE}/api/forecast?steps=5`),
-          fetch(`${API_BASE}/api/explain/global`)
+          fetch(`/api/ml/predict?limit=15`, { signal: controller.signal }),
+          fetch(`/api/ml/forecast?steps=5`, { signal: controller.signal }),
+          fetch(`/api/ml/explain/global`, { signal: controller.signal }),
         ])
 
         if (!predRes.ok || !forecastRes.ok || !explRes.ok) {
@@ -93,14 +92,16 @@ export default function MLInsightsPage() {
           setCached("ml:forecasts", forcs)
           setCached("ml:explanations", exps.slice(0, 5))
         } catch {}
-      } catch (err: any) {
-        setError(err.message || "Failed to load ML data")
+      } catch (err: unknown) {
+        if (controller.signal.aborted) return
+        setError(err instanceof Error ? err.message : "Failed to load ML data")
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
     loadData()
-  }, [])
+    return () => controller.abort()
+  }, [CACHE_TTL])
 
   const maxAbsShap = explanations[0]?.mean_abs_shap || 1
 

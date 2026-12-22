@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -20,6 +20,7 @@ import { useAppStore } from "@/lib/store"
 import { requestClient } from "@/lib/api/request-client"
 import { toast } from "sonner"
 import { parseError } from "@/lib/errors/error-handler"
+import { getApiKey } from "@/lib/security/api-key-store"
 
 type ContainerAction = "starting" | "stopping"
 
@@ -86,7 +87,17 @@ export default function EnvironmentPage() {
   // Start container and stream backend response line-by-line to UI
   const [streamingLines, setStreamingLines] = useState<Record<string, string[]>>({})
   const [streaming, setStreaming] = useState<Record<string, boolean>>({})
-  const controllersRef = /*#__PURE__*/ useState(() => new Map<string, AbortController>())[0]
+  const controllersRef = useRef<Map<string, AbortController>>(new Map())
+
+  useEffect(() => {
+    const map = controllersRef.current
+    return () => {
+      for (const ctrl of map.values()) {
+        ctrl.abort()
+      }
+      map.clear()
+    }
+  }, [])
 
   async function handleStartStream(name: string) {
     if (actionLoading[name]) return
@@ -95,12 +106,14 @@ export default function EnvironmentPage() {
     setStreaming((s) => ({ ...s, [name]: true }))
     setStreamingLines((s) => ({ ...s, [name]: [] }))
     const controller = new AbortController()
-    controllersRef.set(name, controller)
+    controllersRef.current.set(name, controller)
 
     try {
+      const apiKey = getApiKey()
       const res = await fetch(`/api/containers/${encodeURIComponent(name)}/start`, {
         method: "POST",
         signal: controller.signal,
+        headers: apiKey ? { "x-api-key": apiKey } : undefined,
       })
 
       if (!res.ok) {
@@ -139,7 +152,7 @@ export default function EnvironmentPage() {
       console.error("Stream start error", err)
       toast.error(`Failed to start ${name}`)
     } finally {
-      controllersRef.delete(name)
+      controllersRef.current.delete(name)
       setStreaming((s) => {
         const next = { ...s }
         delete next[name]
@@ -154,10 +167,10 @@ export default function EnvironmentPage() {
   }
 
   function cancelStream(name: string) {
-    const ctrl = controllersRef.get(name)
+    const ctrl = controllersRef.current.get(name)
     if (ctrl) {
       ctrl.abort()
-      controllersRef.delete(name)
+      controllersRef.current.delete(name)
       setStreaming((s) => {
         const next = { ...s }
         delete next[name]

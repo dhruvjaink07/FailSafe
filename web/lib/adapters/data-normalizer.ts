@@ -68,18 +68,20 @@ export function normalizeSystemMetrics(raw: UnknownRecord): SystemMetrics {
 }
 
 export function normalizeEndpointMetrics(raw: UnknownRecord): EndpointMetrics {
+  const latency = (raw.latency && typeof raw.latency === "object" ? raw.latency : {}) as UnknownRecord
+  const errors = (raw.errors && typeof raw.errors === "object" ? raw.errors : {}) as UnknownRecord
   return {
     endpoint: asString(raw.endpoint ?? raw.name),
     requestsTotal: asNumber(raw.requestsTotal ?? raw.requests_total),
-    latencyP50: asNumber(raw.latencyP50 ?? raw.latency_p50 ?? raw.latency?.["p50_ms"]),
-    latencyAvg: asNumber(raw.latencyAvg ?? raw.latency_avg ?? raw.latency?.["avg_ms"]),
-    latencyP95: asNumber(raw.latencyP95 ?? raw.latency_p95 ?? raw.latency?.["p95_ms"]),
-    latencyP99: asNumber(raw.latencyP99 ?? raw.latency_p99 ?? raw.latency?.["p99_ms"]),
-    jitterMs: asNumber(raw.jitterMs ?? raw.jitter_ms ?? raw.latency?.["jitter_ms"]),
-    stddevMs: asNumber(raw.stddevMs ?? raw.stddev_ms ?? raw.latency?.["stddev_ms"]),
-    errorTotal: asNumber(raw.errorTotal ?? raw.error_total ?? raw.errors?.["total"]),
-    maxFailureStreak: asNumber(raw.maxFailureStreak ?? raw.max_failure_streak ?? raw.errors?.["max_failure_streak"]),
-    errorRate: asNumber(raw.errorRate ?? raw.error_rate ?? raw.errors?.["rate_percent"]),
+    latencyP50: asNumber(raw.latencyP50 ?? raw.latency_p50 ?? latency["p50_ms"]),
+    latencyAvg: asNumber(raw.latencyAvg ?? raw.latency_avg ?? latency["avg_ms"]),
+    latencyP95: asNumber(raw.latencyP95 ?? raw.latency_p95 ?? latency["p95_ms"]),
+    latencyP99: asNumber(raw.latencyP99 ?? raw.latency_p99 ?? latency["p99_ms"]),
+    jitterMs: asNumber(raw.jitterMs ?? raw.jitter_ms ?? latency["jitter_ms"]),
+    stddevMs: asNumber(raw.stddevMs ?? raw.stddev_ms ?? latency["stddev_ms"]),
+    errorTotal: asNumber(raw.errorTotal ?? raw.error_total ?? errors["total"]),
+    maxFailureStreak: asNumber(raw.maxFailureStreak ?? raw.max_failure_streak ?? errors["max_failure_streak"]),
+    errorRate: asNumber(raw.errorRate ?? raw.error_rate ?? errors["rate_percent"]),
     impactOrder: asNumber(raw.impactOrder ?? raw.impact_order),
     stabilityScore: asNumber(raw.stabilityScore ?? raw.stability_score),
     cpu: asNumber(raw.cpu),

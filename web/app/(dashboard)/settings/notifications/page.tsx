@@ -57,7 +57,9 @@ export default function NotificationsPage() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return
     try {
-      setConfig({ ...defaultConfig, ...JSON.parse(raw) })
+      const parsed = JSON.parse(raw) as Partial<NotificationConfig>
+      const { smtpPassword: _pw, slackWebhookUrl: _wh, ...safe } = parsed
+      setConfig({ ...defaultConfig, ...safe })
     } catch {
       // ignore malformed local storage
     }

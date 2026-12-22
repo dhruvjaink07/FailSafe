@@ -10,7 +10,13 @@ const BACKENDS_CONFIG = process.env.NEXT_PUBLIC_API_BACKENDS || DEFAULT_BACKENDS
 type Backend = { name: string; url: string }
 const parseBackends = (cfg: string): Backend[] =>
   cfg.split(",").map(s => {
-    const [name, url] = s.split("=").map(x => x.trim())
+    const idx = s.indexOf("=")
+    if (idx === -1) {
+      const trimmed = s.trim()
+      return { name: trimmed || "unknown", url: trimmed }
+    }
+    const name = s.slice(0, idx).trim()
+    const url = s.slice(idx + 1).trim()
     return { name: name || url || "unknown", url: url || name }
   })
 
@@ -36,22 +42,23 @@ export function BackendHealthBanner() {
               signal: controller.signal,
               method: "GET",
             })
-            clearTimeout(timeoutId)
-            let payload: { healthy?: boolean } | null = null
+            let payload: { healthy?: boolean; status?: string; server?: string } | null = null
             try {
               const text = await response.text()
-              try {
-                payload = JSON.parse(text) as { healthy?: boolean }
-              } catch {
-                payload = null
-              }
+              payload = JSON.parse(text) as { healthy?: boolean; status?: string; server?: string }
             } catch {
               payload = null
             }
-            return { name: b.name, healthy: Boolean(response.ok && (payload?.healthy ?? true)) }
+            const healthy = Boolean(
+              response.ok &&
+              payload &&
+              (payload.healthy === true || payload.status === "ok" || payload.server === "ok")
+            )
+            return { name: b.name, healthy }
           } catch {
-            clearTimeout(timeoutId)
             return { name: b.name, healthy: false }
+          } finally {
+            clearTimeout(timeoutId)
           }
         })
       )
@@ -86,7 +93,7 @@ export function BackendHealthBanner() {
           variant="ghost"
           size="sm"
           className="h-7 px-2 text-success hover:bg-success/15"
-          onClick={() => window.location.reload()}
+          onClick={checkHealth}
         >
           <RefreshCw className="mr-2 h-3 w-3" />
           Refresh
