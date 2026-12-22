@@ -86,6 +86,7 @@ func main() {
 	http.HandleFunc("/internal/auth/signup", handlers.SignupHandler(db))
 	http.HandleFunc("/internal/auth/signin", handlers.SigninHandler(db))
 	http.HandleFunc("/internal/api-keys", wrapUserOrKey("list_api_keys", metricsRoles, handlers.ListAPIKeysHandler(db)))
+	http.HandleFunc("/internal/api-keys/usage", wrapUserOrKey("read_api_key_usage", metricsRoles, handlers.APIKeyUsageHandler(db)))
 	http.HandleFunc("/internal/api-keys/revoke", wrapUserOrKey("revoke_api_key", []string{"admin"}, handlers.RevokeAPIKeyHandler(db)))
 	http.HandleFunc("/internal/api-keys/rotate", wrapUserOrKey("rotate_api_key", []string{"admin"}, handlers.RotateAPIKeyHandler(db)))
 	http.HandleFunc("/environment/containers", wrap("list_containers", metricsRoles, handlers.DockerContainersListHandler(dockerManager)))

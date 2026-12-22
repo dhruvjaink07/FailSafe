@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,28 @@ type APIKeyOwnerStore interface {
 // Optional interface implemented by Postgres for API key usage tracking.
 type APIKeyUsageStore interface {
 	RecordAPIKeyUsage(id string) error
+}
+
+// Optional interface implemented by Postgres for detailed per-endpoint/status usage events.
+type APIKeyUsageEventStore interface {
+	RecordAPIKeyUsageEvent(id, action, endpoint string, statusCode int) error
+	GetAPIKeyUsageSummary(id string, windowHours int) (map[string]interface{}, error)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Flush() {
+	if f, ok := sr.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 const apiContextKey = "api_ctx"
@@ -78,13 +101,80 @@ func RequireAPIKey(store APIKeyStore, allowedRoles []string, action string, next
 			Role:  apiKey.Role,
 		}
 		log.Printf("api_key_id=%s endpoint=%s timestamp=%s action=%s", apiCtx.KeyID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), action)
-		if usageStore, ok := store.(APIKeyUsageStore); ok {
-			keyID := apiCtx.KeyID
-			go func() { _ = usageStore.RecordAPIKeyUsage(keyID) }()
+
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		requestWithCtx := r.WithContext(context.WithValue(r.Context(), apiContextKey, apiCtx))
+		next(rec, requestWithCtx)
+
+		keyID := apiCtx.KeyID
+		endpoint := r.URL.Path
+		statusCode := rec.status
+		if eventStore, ok := store.(APIKeyUsageEventStore); ok {
+			go func() {
+				if err := eventStore.RecordAPIKeyUsageEvent(keyID, action, endpoint, statusCode); err != nil {
+					log.Printf("warning: failed to record api key usage event for %s: %v", keyID, err)
+				}
+			}()
+		} else if usageStore, ok := store.(APIKeyUsageStore); ok {
+			go func() {
+				if err := usageStore.RecordAPIKeyUsage(keyID); err != nil {
+					log.Printf("warning: failed to record api key usage for %s: %v", keyID, err)
+				}
+			}()
+		}
+	}
+}
+
+func APIKeyUsageHandler(store APIKeyStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if id == "" {
+			http.Error(w, "id required", http.StatusBadRequest)
+			return
 		}
 
-		requestWithCtx := r.WithContext(context.WithValue(r.Context(), apiContextKey, apiCtx))
-		next(w, requestWithCtx)
+		apiCtx, hasAuth := APIContextFromRequest(r)
+		isAdmin := hasAuth && roleAllowed(apiCtx.Role, []string{"admin"})
+		if !isAdmin {
+			if hasAuth && apiCtx.UserID != "" {
+				ownerStore, ok := store.(APIKeyOwnerStore)
+				if !ok {
+					http.Error(w, "forbidden", http.StatusForbidden)
+					return
+				}
+				owned, err := ownerStore.IsAPIKeyOwnedBy(id, apiCtx.UserID)
+				if err != nil || !owned {
+					http.Error(w, "api key not found", http.StatusNotFound)
+					return
+				}
+			} else if apiCtx.KeyID != id {
+				http.Error(w, "api key not found", http.StatusNotFound)
+				return
+			}
+		}
+
+		eventStore, ok := store.(APIKeyUsageEventStore)
+		if !ok {
+			http.Error(w, "usage analytics unavailable", http.StatusNotImplemented)
+			return
+		}
+		hours := 24
+		if rawHours := strings.TrimSpace(r.URL.Query().Get("hours")); rawHours != "" {
+			if parsed, err := strconv.Atoi(rawHours); err == nil && parsed > 0 {
+				hours = parsed
+			}
+		}
+		summary, err := eventStore.GetAPIKeyUsageSummary(id, hours)
+		if err != nil {
+			http.Error(w, "failed to load usage summary", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(summary)
 	}
 }
 

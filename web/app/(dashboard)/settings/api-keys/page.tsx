@@ -33,6 +33,7 @@ import { Topbar } from "@/components/topbar"
 import { setApiKey } from "@/lib/security/api-key-store"
 import { useAppStore } from "@/lib/store"
 import {
+  Activity,
   CheckCircle2,
   Code,
   Copy,
@@ -58,6 +59,29 @@ type ServerApiKey = {
   usage_count: number
   last_used_at: string | null
   createdAt: string
+}
+
+type UsageByAction = {
+  action: string
+  endpoint: string
+  count: number
+  error_count: number
+  last_seen: string
+}
+
+type UsageRecentEvent = {
+  action: string
+  endpoint: string
+  status_code: number
+  created_at: string
+}
+
+type KeyUsageSummary = {
+  window_hours: number
+  total_requests: number
+  error_requests: number
+  by_action: UsageByAction[]
+  recent: UsageRecentEvent[]
 }
 
 function formatRelative(value: string | null): string {
@@ -100,6 +124,38 @@ export default function ApiKeysPage() {
   const [secretCopied, setSecretCopied] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [snippetCopied, setSnippetCopied] = useState<string | null>(null)
+
+  const [usageKey, setUsageKey] = useState<ServerApiKey | null>(null)
+  const [usageHours, setUsageHours] = useState<24 | 168 | 720>(24)
+  const [usageData, setUsageData] = useState<KeyUsageSummary | null>(null)
+  const [usageLoading, setUsageLoading] = useState(false)
+  const [usageError, setUsageError] = useState<string | null>(null)
+
+  const loadUsage = useCallback(async (key: ServerApiKey, hours: 24 | 168 | 720) => {
+    setUsageLoading(true)
+    setUsageError(null)
+    try {
+      const res = await fetch(`/api/api-keys/${encodeURIComponent(key.id)}/usage?hours=${hours}`, {
+        cache: "no-store",
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed to load usage (${res.status})`)
+      }
+      setUsageData(data as KeyUsageSummary)
+    } catch (err) {
+      setUsageError(err instanceof Error ? err.message : "Failed to load usage")
+    } finally {
+      setUsageLoading(false)
+    }
+  }, [])
+
+  function openUsage(key: ServerApiKey) {
+    setUsageKey(key)
+    setUsageHours(24)
+    setUsageData(null)
+    void loadUsage(key, 24)
+  }
 
   const { setCurrentRole } = useAppStore()
 
@@ -413,6 +469,10 @@ export default function ApiKeysPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5 sm:shrink-0">
+                          <Button variant="outline" size="sm" onClick={() => openUsage(apiKey)} aria-label={`View usage for ${apiKey.name}`}>
+                            <Activity className="mr-1.5 h-3.5 w-3.5" />
+                            Usage
+                          </Button>
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
                               <Button variant="outline" size="sm" disabled={busy} aria-label={`Rotate ${apiKey.name}`}>
@@ -513,6 +573,143 @@ export default function ApiKeysPage() {
                   Use in This Session
                 </Button>
                 <Button onClick={() => setSecretModal(null)}>Done</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Usage breakdown modal */}
+          <Dialog open={Boolean(usageKey)} onOpenChange={(open) => { if (!open) setUsageKey(null) }}>
+            <DialogContent className="sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-primary" />
+                  Usage Breakdown — {usageKey?.name}
+                </DialogTitle>
+                <DialogDescription>
+                  Per-action, endpoint, and HTTP status analytics for <span className="font-mono">{usageKey?.key_prefix}</span>.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                    {([
+                      { label: "24h", hours: 24 },
+                      { label: "7d", hours: 168 },
+                      { label: "30d", hours: 720 },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.hours}
+                        type="button"
+                        onClick={() => {
+                          setUsageHours(opt.hours)
+                          if (usageKey) void loadUsage(usageKey, opt.hours)
+                        }}
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                          usageHours === opt.hours ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={usageLoading || !usageKey}
+                    onClick={() => usageKey && void loadUsage(usageKey, usageHours)}
+                  >
+                    <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${usageLoading ? "animate-spin" : ""}`} />
+                    Refresh
+                  </Button>
+                </div>
+
+                {usageError && (
+                  <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                    {usageError}
+                  </p>
+                )}
+
+                {usageLoading && !usageData ? (
+                  <div className="flex items-center justify-center py-8">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  </div>
+                ) : usageData ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+                        <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Requests ({usageHours === 24 ? "24h" : usageHours === 168 ? "7d" : "30d"})</p>
+                        <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{usageData.total_requests.toLocaleString()}</p>
+                      </div>
+                      <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+                        <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Errors (HTTP ≥ 400)</p>
+                        <p className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${usageData.error_requests > 0 ? "text-destructive" : ""}`}>
+                          {usageData.error_requests.toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">By Action & Endpoint</p>
+                      {usageData.by_action.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                          No requests recorded in this window.
+                        </p>
+                      ) : (
+                        <div className="max-h-48 overflow-y-auto rounded-xl border border-border/70">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-border/70 bg-muted/40 text-muted-foreground">
+                              <tr>
+                                <th className="px-3 py-2 font-medium">Action</th>
+                                <th className="px-3 py-2 font-medium">Endpoint</th>
+                                <th className="px-3 py-2 text-right font-medium">Calls</th>
+                                <th className="px-3 py-2 text-right font-medium">Errors</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/50">
+                              {usageData.by_action.map((row) => (
+                                <tr key={`${row.action}:${row.endpoint}`}>
+                                  <td className="px-3 py-2 font-mono">{row.action}</td>
+                                  <td className="px-3 py-2 font-mono text-muted-foreground">{row.endpoint}</td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums">{row.count}</td>
+                                  <td className={`px-3 py-2 text-right font-mono tabular-nums ${row.error_count > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                                    {row.error_count}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {usageData.recent.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Recent Requests</p>
+                        <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                          {usageData.recent.map((evt, idx) => (
+                            <div
+                              key={`${evt.created_at}-${idx}`}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-3 py-1.5 text-xs"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Badge variant={evt.status_code >= 400 ? "destructive" : "secondary"} className="font-mono text-[10px]">
+                                  {evt.status_code}
+                                </Badge>
+                                <span className="truncate font-mono">{evt.endpoint}</span>
+                              </div>
+                              <span className="shrink-0 text-[11px] text-muted-foreground">{formatRelative(evt.created_at)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
+              <DialogFooter>
+                <Button onClick={() => setUsageKey(null)}>Close</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

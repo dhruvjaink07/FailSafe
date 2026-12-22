@@ -184,6 +184,106 @@ func TestRequireAPIKeyRecordsUsage(t *testing.T) {
 	}
 }
 
+type recordedUsageEvent struct {
+	id         string
+	action     string
+	endpoint   string
+	statusCode int
+}
+
+type fakeAPIKeyUsageEventStore struct {
+	*fakeAPIKeyStore
+	eventCh chan recordedUsageEvent
+}
+
+func (f *fakeAPIKeyUsageEventStore) RecordAPIKeyUsageEvent(id, action, endpoint string, statusCode int) error {
+	f.eventCh <- recordedUsageEvent{id: id, action: action, endpoint: endpoint, statusCode: statusCode}
+	return nil
+}
+
+func (f *fakeAPIKeyUsageEventStore) GetAPIKeyUsageSummary(id string, windowHours int) (map[string]interface{}, error) {
+	return map[string]interface{}{
+		"window_hours":   windowHours,
+		"total_requests": 3,
+		"error_requests": 1,
+		"by_action":      []map[string]interface{}{},
+		"recent":         []map[string]interface{}{},
+	}, nil
+}
+
+func TestRequireAPIKeyRecordsDetailedUsageAndOwnership(t *testing.T) {
+	raw := "fs_evt_test"
+	hash := sha256.Sum256([]byte(raw))
+	store := &fakeAPIKeyUsageEventStore{
+		fakeAPIKeyStore: &fakeAPIKeyStore{keys: map[string]*models.APIKey{
+			hex.EncodeToString(hash[:]): {
+				ID:          "k-alice",
+				OwnerID:     "alice",
+				KeyHash:     hex.EncodeToString(hash[:]),
+				Environment: "dev",
+				Role:        "engineer",
+				CreatedAt:   time.Now(),
+			},
+			"h-bob": {
+				ID:          "k-bob",
+				OwnerID:     "bob",
+				Environment: "dev",
+				Role:        "engineer",
+				CreatedAt:   time.Now(),
+			},
+		}},
+		eventCh: make(chan recordedUsageEvent, 1),
+	}
+
+	protected := RequireAPIKey(store, []string{"engineer"}, "start_experiment", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/experiments/backend/start", nil)
+	req.Header.Set("x-api-key", raw)
+	res := httptest.NewRecorder()
+	protected(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", res.Code)
+	}
+
+	select {
+	case evt := <-store.eventCh:
+		if evt.id != "k-alice" || evt.action != "start_experiment" || evt.endpoint != "/experiments/backend/start" || evt.statusCode != http.StatusCreated {
+			t.Fatalf("unexpected usage event: %+v", evt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RecordAPIKeyUsageEvent")
+	}
+
+	usageHandler := APIKeyUsageHandler(store)
+	// Alice cannot read Bob's usage
+	bobReq := httptest.NewRequest(http.MethodGet, "/internal/api-keys/usage?id=k-bob&hours=24", nil)
+	bobReq = bobReq.WithContext(context.WithValue(bobReq.Context(), apiContextKey, models.APIContext{UserID: "alice", Role: "engineer"}))
+	bobRes := httptest.NewRecorder()
+	usageHandler(bobRes, bobReq)
+	if bobRes.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 reading another user's usage, got %d", bobRes.Code)
+	}
+
+	// Alice can read her own usage
+	aliceReq := httptest.NewRequest(http.MethodGet, "/internal/api-keys/usage?id=k-alice&hours=168", nil)
+	aliceReq = aliceReq.WithContext(context.WithValue(aliceReq.Context(), apiContextKey, models.APIContext{UserID: "alice", Role: "engineer"}))
+	aliceRes := httptest.NewRecorder()
+	usageHandler(aliceRes, aliceReq)
+	if aliceRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 reading own usage, got %d", aliceRes.Code)
+	}
+
+	// Admin can read Bob's usage
+	adminReq := httptest.NewRequest(http.MethodGet, "/internal/api-keys/usage?id=k-bob&hours=24", nil)
+	adminReq = adminReq.WithContext(context.WithValue(adminReq.Context(), apiContextKey, models.APIContext{UserID: "root", Role: "admin"}))
+	adminRes := httptest.NewRecorder()
+	usageHandler(adminRes, adminReq)
+	if adminRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin reading any key usage, got %d", adminRes.Code)
+	}
+}
+
 func (f *fakeAPIKeyStore) RevokeAPIKey(id string) error           { return nil }
 func (f *fakeAPIKeyStore) RotateAPIKey(id string) (string, error) { return "rotated-fake-key", nil }
 

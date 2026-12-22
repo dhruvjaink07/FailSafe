@@ -267,3 +267,15 @@ CREATE INDEX IF NOT EXISTS idx_backend_metrics_raw_experiment_id ON backend_metr
 CREATE INDEX IF NOT EXISTS idx_android_metrics_raw_experiment_id ON android_metrics_raw (experiment_id);
 CREATE INDEX IF NOT EXISTS idx_frontend_metrics_raw_experiment_id ON frontend_metrics_raw (experiment_id);
 CREATE INDEX IF NOT EXISTS idx_experiments_api_key_id ON experiments (api_key_id);
+
+CREATE TABLE IF NOT EXISTS api_key_usage_events (
+    id BIGSERIAL PRIMARY KEY,
+    api_key_id UUID NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    status_code INT NOT NULL DEFAULT 200,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_key_usage_events_key_created
+    ON api_key_usage_events (api_key_id, created_at DESC);

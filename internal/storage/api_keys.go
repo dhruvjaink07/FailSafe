@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -183,6 +184,131 @@ func (p *Postgres) RecordAPIKeyUsage(id string) error {
 		WHERE id = $1::uuid
 	`, strings.TrimSpace(id))
 	return err
+}
+
+func (p *Postgres) RecordAPIKeyUsageEvent(id, action, endpoint string, statusCode int) error {
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" {
+		return nil
+	}
+	if statusCode <= 0 {
+		statusCode = 200
+	}
+	ctx := context.Background()
+	if err := p.RecordAPIKeyUsage(cleanID); err != nil {
+		return err
+	}
+	_, err := p.Pool.Exec(ctx, `
+		INSERT INTO api_key_usage_events (api_key_id, action, endpoint, status_code)
+		VALUES ($1::uuid, $2, $3, $4)
+	`, cleanID, strings.TrimSpace(action), strings.TrimSpace(endpoint), statusCode)
+	return err
+}
+
+func (p *Postgres) GetAPIKeyUsageSummary(id string, windowHours int) (map[string]interface{}, error) {
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" {
+		return nil, fmt.Errorf("api key id required")
+	}
+	if windowHours <= 0 {
+		windowHours = 24
+	}
+	if windowHours > 720 {
+		windowHours = 720
+	}
+	ctx := context.Background()
+
+	var total, errorsCount int
+	err := p.Pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*)::int,
+			COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0)::int
+		FROM api_key_usage_events
+		WHERE api_key_id = $1::uuid
+		  AND created_at >= NOW() - make_interval(hours => $2)
+	`, cleanID, windowHours).Scan(&total, &errorsCount)
+	if err != nil {
+		return nil, err
+	}
+
+	byActionRows, err := p.Pool.Query(ctx, `
+		SELECT
+			action,
+			endpoint,
+			COUNT(*)::int AS count,
+			COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0)::int AS error_count,
+			MAX(created_at) AS last_seen
+		FROM api_key_usage_events
+		WHERE api_key_id = $1::uuid
+		  AND created_at >= NOW() - make_interval(hours => $2)
+		GROUP BY action, endpoint
+		ORDER BY count DESC, last_seen DESC
+		LIMIT 25
+	`, cleanID, windowHours)
+	if err != nil {
+		return nil, err
+	}
+	defer byActionRows.Close()
+
+	byAction := make([]map[string]interface{}, 0)
+	for byActionRows.Next() {
+		var action, endpoint string
+		var count, errCnt int
+		var lastSeen time.Time
+		if err := byActionRows.Scan(&action, &endpoint, &count, &errCnt, &lastSeen); err != nil {
+			return nil, err
+		}
+		byAction = append(byAction, map[string]interface{}{
+			"action":      action,
+			"endpoint":    endpoint,
+			"count":       count,
+			"error_count": errCnt,
+			"last_seen":   lastSeen,
+		})
+	}
+	if err := byActionRows.Err(); err != nil {
+		return nil, err
+	}
+
+	recentRows, err := p.Pool.Query(ctx, `
+		SELECT action, endpoint, status_code, created_at
+		FROM api_key_usage_events
+		WHERE api_key_id = $1::uuid
+		  AND created_at >= NOW() - make_interval(hours => $2)
+		ORDER BY created_at DESC
+		LIMIT 20
+	`, cleanID, windowHours)
+	if err != nil {
+		return nil, err
+	}
+	defer recentRows.Close()
+
+	recent := make([]map[string]interface{}, 0)
+	for recentRows.Next() {
+		var action, endpoint string
+		var statusCode int
+		var createdAt time.Time
+		if err := recentRows.Scan(&action, &endpoint, &statusCode, &createdAt); err != nil {
+			return nil, err
+		}
+		recent = append(recent, map[string]interface{}{
+			"action":      action,
+			"endpoint":    endpoint,
+			"status_code": statusCode,
+			"created_at":  createdAt,
+		})
+	}
+	if err := recentRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return map[string]interface{}{
+		"window_hours":   windowHours,
+		"total_requests": total,
+		"error_requests": errorsCount,
+		"by_action":      byAction,
+		"recent":         recent,
+	}, nil
 }
 
 func (p *Postgres) IsAPIKeyOwnedBy(id, ownerID string) (bool, error) {
