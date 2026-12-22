@@ -8,6 +8,8 @@ import (
 
 func TestResolveDBConnStringUsesDBURLWhenSet(t *testing.T) {
 	t.Setenv("DB_URL", "postgres://u:p@host:5432/db?sslmode=require")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL_UNPOOLED", "")
 	t.Setenv("DB_HOST", "")
 	t.Setenv("DB_USER", "")
 	t.Setenv("DB_PASSWORD", "")
@@ -22,8 +24,28 @@ func TestResolveDBConnStringUsesDBURLWhenSet(t *testing.T) {
 	}
 }
 
+func TestResolveDBConnStringFallsBackToNeonDatabaseURL(t *testing.T) {
+	t.Setenv("DB_URL", "")
+	t.Setenv("DATABASE_URL", "postgresql://u:p@ep-test-pooler.neon.tech/neondb?sslmode=require")
+	t.Setenv("DATABASE_URL_UNPOOLED", "postgresql://u:p@ep-test.neon.tech/neondb?sslmode=require")
+	t.Setenv("DB_HOST", "")
+	t.Setenv("DB_USER", "")
+	t.Setenv("DB_PASSWORD", "")
+	t.Setenv("DB_NAME", "")
+
+	got, err := resolveDBConnString()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "postgresql://u:p@ep-test-pooler.neon.tech/neondb?sslmode=require" {
+		t.Fatalf("unexpected dsn: %s", got)
+	}
+}
+
 func TestResolveDBConnStringBuildsLocalDisableSSL(t *testing.T) {
 	t.Setenv("DB_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL_UNPOOLED", "")
 	t.Setenv("DB_HOST", "localhost")
 	t.Setenv("DB_PORT", "5432")
 	t.Setenv("DB_USER", "failsafe")
@@ -45,6 +67,8 @@ func TestResolveDBConnStringBuildsLocalDisableSSL(t *testing.T) {
 
 func TestResolveDBConnStringBuildsRemoteRequireSSL(t *testing.T) {
 	t.Setenv("DB_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL_UNPOOLED", "")
 	t.Setenv("DB_HOST", "dpg-abcd1234.oregon-postgres.render.com")
 	t.Setenv("DB_PORT", "5432")
 	t.Setenv("DB_USER", "failsafe_dev")
@@ -63,6 +87,8 @@ func TestResolveDBConnStringBuildsRemoteRequireSSL(t *testing.T) {
 
 func TestResolveDBConnStringMissingRequired(t *testing.T) {
 	t.Setenv("DB_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL_UNPOOLED", "")
 	t.Setenv("DB_HOST", "")
 	t.Setenv("DB_USER", "")
 	t.Setenv("DB_PASSWORD", "")

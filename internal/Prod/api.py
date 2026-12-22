@@ -48,8 +48,8 @@ def load_env():
         if not found:
             log.write("ERROR: No .env file found in any searched path!\n")
         
-        db_configured = "DB_URL" in os.environ and bool(os.environ.get("DB_URL"))
-        log.write(f"DB_URL configured: {db_configured}\n")
+        db_configured = any(bool((os.environ.get(k) or "").strip()) for k in ("DB_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED"))
+        log.write(f"DB URL configured: {db_configured}\n")
 
 load_env()
 
@@ -74,7 +74,8 @@ def handle_exception(e):
 
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "failsafe-ml", "db_connected": "DB_URL" in os.environ})
+    db_configured = any(bool((os.environ.get(k) or "").strip()) for k in ("DB_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED"))
+    return jsonify({"status": "ok", "service": "failsafe-ml", "db_connected": db_configured})
 
 
 @app.route("/api/predict/latest", methods=["GET"])

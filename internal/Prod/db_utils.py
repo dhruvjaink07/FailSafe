@@ -19,7 +19,7 @@ from psycopg2.extras import RealDictCursor
 
 def get_db_connection():
     """Establish a connection to the PostgreSQL database using env vars."""
-    db_url = os.getenv("DB_URL")
+    db_url = os.getenv("DB_URL") or os.getenv("DATABASE_URL") or os.getenv("DATABASE_URL_UNPOOLED")
     if db_url:
         return psycopg2.connect(db_url, cursor_factory=RealDictCursor)
 

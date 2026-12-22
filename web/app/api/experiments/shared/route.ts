@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 
 const BACKEND_BASE_URL = process.env.BACKEND_BASE_URL ?? "http://localhost:8000"
+const NEON_SHARE_FUNCTION_URL = process.env.NEON_SHARE_FUNCTION_URL?.trim().replace(/\/+$/, "") || ""
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/
 
 export async function GET(request: NextRequest) {
@@ -10,9 +11,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid share token" }, { status: 400 })
     }
 
-    const res = await fetch(`${BACKEND_BASE_URL}/experiments/shared?token=${encodeURIComponent(token)}`, {
-      cache: "no-store",
-    })
+    // Prefer the deployed Neon Share Function so public links work even when the local Go controller is offline.
+    const targetUrl = NEON_SHARE_FUNCTION_URL
+      ? `${NEON_SHARE_FUNCTION_URL}/?token=${encodeURIComponent(token)}`
+      : `${BACKEND_BASE_URL}/experiments/shared?token=${encodeURIComponent(token)}`
+
+    const res = await fetch(targetUrl, { cache: "no-store" })
     const raw = await res.text()
     if (!res.ok) {
       return NextResponse.json(

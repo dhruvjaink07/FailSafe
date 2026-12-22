@@ -250,8 +250,10 @@ func ensureDefaultConfigParams() {
 }
 
 func resolveDBConnString() (string, error) {
-	if direct := strings.TrimSpace(os.Getenv("DB_URL")); direct != "" {
-		return direct, nil
+	for _, envKey := range []string{"DB_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED"} {
+		if direct := strings.TrimSpace(os.Getenv(envKey)); direct != "" {
+			return direct, nil
+		}
 	}
 
 	host := strings.TrimSpace(os.Getenv("DB_HOST"))

@@ -17,8 +17,16 @@ type Postgres struct {
 }
 
 func NewPostgres(connStr string) (*Postgres, error) {
+	cfg, err := pgxpool.ParseConfig(connStr)
+	if err != nil {
+		return nil, err
+	}
+	// Avoid prepared-statement collisions when using Neon PgBouncer (-pooler) endpoints.
+	if strings.Contains(cfg.ConnConfig.Host, "-pooler.") {
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	}
 
-	pool, err := pgxpool.New(context.Background(), connStr)
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -27,10 +35,23 @@ func NewPostgres(connStr string) (*Postgres, error) {
 
 	// Attempt to apply local schema file if present. This is safe to run repeatedly
 	// because `schema.sql` uses CREATE TABLE IF NOT EXISTS and ALTER TABLE IF NOT EXISTS.
+	// Prefer direct (unpooled) connection for DDL when DATABASE_URL_UNPOOLED is set.
 	if schemaBytes, err := os.ReadFile("internal/storage/schema.sql"); err == nil {
 		schema := string(schemaBytes)
-		// execute schema SQL; ignore individual statement errors but return on fatal Exec error
-		if _, execErr := p.Pool.Exec(context.Background(), schema); execErr != nil {
+		if directURL := strings.TrimSpace(os.Getenv("DATABASE_URL_UNPOOLED")); directURL != "" {
+			directConn, connErr := pgx.Connect(context.Background(), directURL)
+			if connErr != nil {
+				pool.Close()
+				return nil, connErr
+			}
+			_, execErr := directConn.Exec(context.Background(), schema)
+			_ = directConn.Close(context.Background())
+			if execErr != nil {
+				pool.Close()
+				return nil, execErr
+			}
+		} else if _, execErr := p.Pool.Exec(context.Background(), schema); execErr != nil {
+			pool.Close()
 			return nil, execErr
 		}
 	}
