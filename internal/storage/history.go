@@ -193,6 +193,159 @@ func (p *Postgres) GetExperimentHistoryDetailByAPIKey(apiKeyID string, experimen
 	return p.buildHistoryItem(id, faultType, state, phase, createdAt, updatedAt, targetType)
 }
 
+func (p *Postgres) GetExperimentHistoryByOwner(ownerID string, limit int, offset int) ([]map[string]interface{}, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	if ownerID == "" {
+		return []map[string]interface{}{}, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := p.Pool.Query(context.Background(), `
+		SELECT
+			e.id::text,
+			COALESCE(e.fault_type, ''),
+			COALESCE(e.state, ''),
+			COALESCE(e.phase, ''),
+			e.created_at,
+			e.updated_at,
+			CASE
+				WHEN be.experiment_id IS NOT NULL THEN 'backend'
+				WHEN ae.experiment_id IS NOT NULL THEN 'android'
+				WHEN fe.experiment_id IS NOT NULL THEN 'frontend'
+				ELSE 'backend'
+			END AS target_type
+		FROM experiments e
+		LEFT JOIN backend_experiments be ON be.experiment_id = e.id
+		LEFT JOIN android_experiments ae ON ae.experiment_id = e.id
+		LEFT JOIN frontend_experiments fe ON fe.experiment_id = e.id
+		WHERE e.api_key_id IN (SELECT id FROM api_keys WHERE owner_id = $1::uuid)
+		ORDER BY e.created_at DESC
+		LIMIT $2 OFFSET $3
+	`, ownerID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]map[string]interface{}, 0)
+	for rows.Next() {
+		var id, faultType, state, phase, targetType string
+		var createdAt, updatedAt time.Time
+		if err := rows.Scan(&id, &faultType, &state, &phase, &createdAt, &updatedAt, &targetType); err != nil {
+			return nil, err
+		}
+		item, err := p.buildHistoryItem(id, faultType, state, phase, createdAt, updatedAt, targetType)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (p *Postgres) GetExperimentHistoryCountByOwner(ownerID string) (int, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	if ownerID == "" {
+		return 0, nil
+	}
+	var count int
+	err := p.Pool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM experiments e
+		WHERE e.api_key_id IN (SELECT id FROM api_keys WHERE owner_id = $1::uuid)
+	`, ownerID).Scan(&count)
+	return count, err
+}
+
+func (p *Postgres) GetExperimentHistoryDetailByOwner(ownerID string, experimentID string) (map[string]interface{}, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	experimentID = strings.TrimSpace(experimentID)
+	if ownerID == "" || experimentID == "" {
+		return nil, nil
+	}
+	var id, faultType, state, phase, targetType string
+	var createdAt, updatedAt time.Time
+	err := p.Pool.QueryRow(context.Background(), `
+		SELECT
+			e.id::text,
+			COALESCE(e.fault_type, ''),
+			COALESCE(e.state, ''),
+			COALESCE(e.phase, ''),
+			e.created_at,
+			e.updated_at,
+			CASE
+				WHEN be.experiment_id IS NOT NULL THEN 'backend'
+				WHEN ae.experiment_id IS NOT NULL THEN 'android'
+				WHEN fe.experiment_id IS NOT NULL THEN 'frontend'
+				ELSE 'backend'
+			END AS target_type
+		FROM experiments e
+		LEFT JOIN backend_experiments be ON be.experiment_id = e.id
+		LEFT JOIN android_experiments ae ON ae.experiment_id = e.id
+		LEFT JOIN frontend_experiments fe ON fe.experiment_id = e.id
+		WHERE e.id = $1::uuid
+		  AND e.api_key_id IN (SELECT id FROM api_keys WHERE owner_id = $2::uuid)
+		LIMIT 1
+	`, experimentID, ownerID).Scan(&id, &faultType, &state, &phase, &createdAt, &updatedAt, &targetType)
+	if err != nil {
+		if isNoRows(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return p.buildHistoryItem(id, faultType, state, phase, createdAt, updatedAt, targetType)
+}
+
+func (p *Postgres) CreateExperimentShareLinkByOwner(experimentID, ownerID string) (string, error) {
+	experimentID = strings.TrimSpace(experimentID)
+	ownerID = strings.TrimSpace(ownerID)
+	if experimentID == "" || ownerID == "" {
+		return "", errors.New("experiment id and owner required")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(buf)
+
+	tag, err := p.Pool.Exec(context.Background(), `
+		UPDATE experiments SET share_token = $1, shared_at = NOW()
+		WHERE id = $2::uuid
+		  AND api_key_id IN (SELECT id FROM api_keys WHERE owner_id = $3::uuid)
+	`, token, experimentID, ownerID)
+	if err != nil {
+		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", errors.New("experiment not found or access denied")
+	}
+	return token, nil
+}
+
+func (p *Postgres) RevokeExperimentShareLinkByOwner(experimentID, ownerID string) error {
+	experimentID = strings.TrimSpace(experimentID)
+	ownerID = strings.TrimSpace(ownerID)
+	if experimentID == "" || ownerID == "" {
+		return errors.New("experiment id and owner required")
+	}
+	_, err := p.Pool.Exec(context.Background(), `
+		UPDATE experiments SET share_token = NULL, shared_at = NULL
+		WHERE id = $1::uuid
+		  AND api_key_id IN (SELECT id FROM api_keys WHERE owner_id = $2::uuid)
+	`, experimentID, ownerID)
+	return err
+}
+
 func (p *Postgres) buildHistoryItem(id, faultType, state, phase string, createdAt, updatedAt time.Time, targetType string) (map[string]interface{}, error) {
 	statusPayload, err := p.GetPlatformStatusPayload(targetType, id)
 	if err != nil {

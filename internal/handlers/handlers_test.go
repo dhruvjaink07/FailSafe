@@ -264,3 +264,72 @@ func TestExperimentHistoryShareAndSharedHandlers(t *testing.T) {
 		t.Fatalf("expected 404 for missing shared report, got %d", missRes.Code)
 	}
 }
+
+type fakeOwnerOrch struct {
+	*FakeOrch
+	lastOwner string
+	revokedBy string
+}
+
+func (f *fakeOwnerOrch) GetExperimentHistoryByOwner(ownerID string, limit int, offset int) ([]map[string]interface{}, error) {
+	f.lastOwner = ownerID
+	return []map[string]interface{}{{"id": "owned-1"}}, nil
+}
+func (f *fakeOwnerOrch) GetExperimentHistoryCountByOwner(ownerID string) (int, error) {
+	f.lastOwner = ownerID
+	return 1, nil
+}
+func (f *fakeOwnerOrch) GetExperimentHistoryDetailByOwner(ownerID string, experimentID string) (map[string]interface{}, error) {
+	f.lastOwner = ownerID
+	return map[string]interface{}{"id": experimentID}, nil
+}
+func (f *fakeOwnerOrch) CreateExperimentShareLinkByOwner(experimentID, ownerID string) (string, error) {
+	f.lastOwner = ownerID
+	return "owner_tok_12345678901234567890123456789012", nil
+}
+func (f *fakeOwnerOrch) RevokeExperimentShareLinkByOwner(experimentID, ownerID string) error {
+	f.revokedBy = ownerID
+	return nil
+}
+
+func TestExperimentHistoryOwnerScopingAndJWTRoleGuard(t *testing.T) {
+	ownerFake := &fakeOwnerOrch{FakeOrch: &FakeOrch{items: makeFakeItems(5)}}
+
+	// Viewer JWT cannot share or revoke
+	shareHandler := ExperimentHistoryShareHandler(ownerFake)
+	viewerPost := httptest.NewRequest(http.MethodPost, "/experiments/history/share?id=exp-1", nil)
+	viewerPost = viewerPost.WithContext(contextWithAPI(viewerPost.Context(), models.APIContext{UserID: "user-viewer", Role: "viewer"}))
+	viewerRes := httptest.NewRecorder()
+	shareHandler(viewerRes, viewerPost)
+	if viewerRes.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for viewer JWT share, got %d", viewerRes.Code)
+	}
+
+	// Engineer JWT routes through owner-scoped history
+	histHandler := ExperimentHistoryHandler(ownerFake)
+	engHist := httptest.NewRequest(http.MethodGet, "/experiments/history?limit=10&offset=0", nil)
+	engHist = engHist.WithContext(contextWithAPI(engHist.Context(), models.APIContext{UserID: "user-alice", Role: "engineer"}))
+	histRes := httptest.NewRecorder()
+	histHandler(histRes, engHist)
+	if histRes.Code != http.StatusOK || ownerFake.lastOwner != "user-alice" {
+		t.Fatalf("expected 200 and lastOwner=user-alice, got %d / %q", histRes.Code, ownerFake.lastOwner)
+	}
+
+	// Engineer JWT routes share + revoke through owner-scoped methods
+	ownerFake.lastOwner = ""
+	engShare := httptest.NewRequest(http.MethodPost, "/experiments/history/share?id=exp-1", nil)
+	engShare = engShare.WithContext(contextWithAPI(engShare.Context(), models.APIContext{UserID: "user-alice", Role: "engineer"}))
+	engShareRes := httptest.NewRecorder()
+	shareHandler(engShareRes, engShare)
+	if engShareRes.Code != http.StatusOK || ownerFake.lastOwner != "user-alice" {
+		t.Fatalf("expected 200 and owner-scoped share for user-alice, got %d / %q", engShareRes.Code, ownerFake.lastOwner)
+	}
+
+	engDel := httptest.NewRequest(http.MethodDelete, "/experiments/history/share?id=exp-1", nil)
+	engDel = engDel.WithContext(contextWithAPI(engDel.Context(), models.APIContext{UserID: "user-alice", Role: "engineer"}))
+	engDelRes := httptest.NewRecorder()
+	shareHandler(engDelRes, engDel)
+	if engDelRes.Code != http.StatusNoContent || ownerFake.revokedBy != "user-alice" {
+		t.Fatalf("expected 204 and owner-scoped revoke for user-alice, got %d / %q", engDelRes.Code, ownerFake.revokedBy)
+	}
+}

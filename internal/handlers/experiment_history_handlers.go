@@ -6,7 +6,22 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/dhruvjaink07/failsafe/internal/models"
 )
+
+// Optional interface implemented by Orchestrator for multi-tenant JWT user-scoped history & sharing.
+type ExperimentOwnerHistoryService interface {
+	GetExperimentHistoryByOwner(ownerID string, limit int, offset int) ([]map[string]interface{}, error)
+	GetExperimentHistoryCountByOwner(ownerID string) (int, error)
+	GetExperimentHistoryDetailByOwner(ownerID string, experimentID string) (map[string]interface{}, error)
+	CreateExperimentShareLinkByOwner(experimentID, ownerID string) (string, error)
+	RevokeExperimentShareLinkByOwner(experimentID, ownerID string) error
+}
+
+func isNonAdminJWT(apiCtx models.APIContext) bool {
+	return apiCtx.UserID != "" && apiCtx.KeyID == "" && !roleAllowed(apiCtx.Role, []string{"admin"})
+}
 
 var validShareTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{32,64}$`)
 
@@ -27,15 +42,31 @@ func ExperimentHistoryHandler(orch ExperimentService) http.HandlerFunc {
 		limit := parseBoundedInt(r.URL.Query().Get("limit"), defaultHistoryLimit, 1, maxHistoryLimit)
 		offset := parseBoundedInt(r.URL.Query().Get("offset"), 0, 0, 1000000)
 
-		items, err := orch.GetExperimentHistory(apiCtx.KeyID, limit, offset)
+		var items []map[string]interface{}
+		var total int
+		var err error
+		if isNonAdminJWT(apiCtx) {
+			ownerSvc, ok := orch.(ExperimentOwnerHistoryService)
+			if !ok {
+				http.Error(w, "user-scoped history unavailable", http.StatusInternalServerError)
+				return
+			}
+			items, err = ownerSvc.GetExperimentHistoryByOwner(apiCtx.UserID, limit, offset)
+			if err == nil {
+				total, err = ownerSvc.GetExperimentHistoryCountByOwner(apiCtx.UserID)
+			}
+		} else {
+			items, err = orch.GetExperimentHistory(apiCtx.KeyID, limit, offset)
+			if err == nil {
+				total, err = orch.GetExperimentHistoryCount(apiCtx.KeyID)
+			}
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-
-		total, err := orch.GetExperimentHistoryCount(apiCtx.KeyID)
-		if err != nil || total <= 0 {
-			// Fallback: if count query failed or returned 0, use returned items length
+		if total <= 0 {
+			// Fallback: if count query returned 0, use returned items length
 			total = len(items)
 		}
 
@@ -128,7 +159,17 @@ func ExperimentHistoryDetailHandler(orch ExperimentService) http.HandlerFunc {
 			return
 		}
 
-		item, err := orch.GetExperimentHistoryDetail(apiCtx.KeyID, experimentID)
+		var item map[string]interface{}
+		if isNonAdminJWT(apiCtx) {
+			ownerSvc, ok := orch.(ExperimentOwnerHistoryService)
+			if !ok {
+				http.Error(w, "user-scoped history unavailable", http.StatusInternalServerError)
+				return
+			}
+			item, err = ownerSvc.GetExperimentHistoryDetailByOwner(apiCtx.UserID, experimentID)
+		} else {
+			item, err = orch.GetExperimentHistoryDetail(apiCtx.KeyID, experimentID)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -153,7 +194,18 @@ func ExperimentHistoryCountHandler(orch ExperimentService) http.HandlerFunc {
 
 		apiCtx, _ := APIContextFromRequest(r)
 
-		total, err := orch.GetExperimentHistoryCount(apiCtx.KeyID)
+		var total int
+		var err error
+		if isNonAdminJWT(apiCtx) {
+			ownerSvc, ok := orch.(ExperimentOwnerHistoryService)
+			if !ok {
+				http.Error(w, "user-scoped history unavailable", http.StatusInternalServerError)
+				return
+			}
+			total, err = ownerSvc.GetExperimentHistoryCountByOwner(apiCtx.UserID)
+		} else {
+			total, err = orch.GetExperimentHistoryCount(apiCtx.KeyID)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -191,10 +243,25 @@ func ExperimentHistoryShareHandler(orch ExperimentService) http.HandlerFunc {
 			return
 		}
 		apiCtx, _ := APIContextFromRequest(r)
+		// Enforce startRoles for JWT callers (API key callers are already gated by RequireAPIKey).
+		if apiCtx.UserID != "" && apiCtx.KeyID == "" && !roleAllowed(apiCtx.Role, []string{"engineer", "admin"}) {
+			http.Error(w, "forbidden: engineer or admin role required to manage share links", http.StatusForbidden)
+			return
+		}
 
 		switch r.Method {
 		case http.MethodPost:
-			token, err := orch.CreateExperimentShareLink(apiCtx.KeyID, experimentID)
+			var token string
+			if isNonAdminJWT(apiCtx) {
+				ownerSvc, ok := orch.(ExperimentOwnerHistoryService)
+				if !ok {
+					http.Error(w, "user-scoped sharing unavailable", http.StatusInternalServerError)
+					return
+				}
+				token, err = ownerSvc.CreateExperimentShareLinkByOwner(experimentID, apiCtx.UserID)
+			} else {
+				token, err = orch.CreateExperimentShareLink(apiCtx.KeyID, experimentID)
+			}
 			if err != nil {
 				http.Error(w, "experiment not found or access denied", http.StatusNotFound)
 				return
@@ -205,7 +272,17 @@ func ExperimentHistoryShareHandler(orch ExperimentService) http.HandlerFunc {
 				"share_path":  "/share/" + token,
 			})
 		case http.MethodDelete:
-			if err := orch.RevokeExperimentShareLink(apiCtx.KeyID, experimentID); err != nil {
+			if isNonAdminJWT(apiCtx) {
+				ownerSvc, ok := orch.(ExperimentOwnerHistoryService)
+				if !ok {
+					http.Error(w, "user-scoped sharing unavailable", http.StatusInternalServerError)
+					return
+				}
+				err = ownerSvc.RevokeExperimentShareLinkByOwner(experimentID, apiCtx.UserID)
+			} else {
+				err = orch.RevokeExperimentShareLink(apiCtx.KeyID, experimentID)
+			}
+			if err != nil {
 				http.Error(w, "failed to revoke share link", http.StatusBadRequest)
 				return
 			}

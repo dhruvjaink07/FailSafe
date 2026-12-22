@@ -21,9 +21,10 @@ func NewPostgres(connStr string) (*Postgres, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Avoid prepared-statement collisions when using Neon PgBouncer (-pooler) endpoints.
+	// Avoid named prepared-statement collisions when using Neon PgBouncer (-pooler) endpoints
+	// while still running Describe so pgx encodes Go structs into JSONB columns cleanly.
 	if strings.Contains(cfg.ConnConfig.Host, "-pooler.") {
-		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
 	}
 
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
