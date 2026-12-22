@@ -22,6 +22,12 @@ type APIKeyStore interface {
 	RotateAPIKey(id string) (string, error)
 }
 
+// Optional interface implemented by Postgres for user-scoped key ownership.
+type APIKeyOwnerStore interface {
+	ListAPIKeysByOwner(ownerID, environment string) ([]models.APIKey, error)
+	IsAPIKeyOwnedBy(id, ownerID string) (bool, error)
+}
+
 const apiContextKey = "api_ctx"
 
 var roleRank = map[string]int{
@@ -82,17 +88,17 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 		}
 
 		apiCtx, hasAuth := APIContextFromRequest(r)
-		authorized := false
-		if hasAuth && roleAllowed(apiCtx.Role, []string{"admin"}) {
-			authorized = true
-		} else if expectedBootstrap != "" {
+		hasBootstrap := false
+		if expectedBootstrap != "" {
 			provided := strings.TrimSpace(r.Header.Get("x-bootstrap-token"))
 			if len(provided) == len(expectedBootstrap) && subtle.ConstantTimeCompare([]byte(provided), []byte(expectedBootstrap)) == 1 {
-				authorized = true
+				hasBootstrap = true
 			}
 		}
-		if !authorized {
-			http.Error(w, "unauthorized: admin JWT or valid x-bootstrap-token required", http.StatusUnauthorized)
+		isAdminJWT := hasAuth && apiCtx.UserID != "" && roleAllowed(apiCtx.Role, []string{"admin"})
+		isUserJWT := hasAuth && apiCtx.UserID != ""
+		if !isUserJWT && !hasBootstrap {
+			http.Error(w, "unauthorized: sign in or provide valid x-bootstrap-token", http.StatusUnauthorized)
 			return
 		}
 
@@ -108,6 +114,11 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			http.Error(w, "environment and role are required", http.StatusBadRequest)
 			return
 		}
+		// Self-serve users may mint viewer/engineer keys; only admins or bootstrap token may mint admin keys.
+		if role == "admin" && !isAdminJWT && !hasBootstrap {
+			http.Error(w, "forbidden: only admins can create admin api keys", http.StatusForbidden)
+			return
+		}
 
 		ownerID := apiCtx.UserID
 		raw, err := store.CreateAPIKey(env, role, req.Name, ownerID)
@@ -116,19 +127,41 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			return
 		}
 
-		log.Printf("api_key_id=%s endpoint=%s timestamp=%s action=create_api_key env=%s role=%s", apiCtx.UserID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), env, role)
+		prefix := "fs_****"
+		if len(raw) > 12 {
+			prefix = raw[:10] + "..." + raw[len(raw)-4:]
+		}
+		log.Printf("api_key_owner=%s endpoint=%s timestamp=%s action=create_api_key env=%s role=%s", ownerID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), env, role)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"api_key": raw})
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"api_key":     raw,
+			"key_prefix":  prefix,
+			"name":        strings.TrimSpace(req.Name),
+			"environment": env,
+			"role":        role,
+		})
 	}
 }
 
 func ListAPIKeysHandler(store APIKeyStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env := strings.TrimSpace(r.URL.Query().Get("env"))
+		apiCtx, hasAuth := APIContextFromRequest(r)
 
-		keys, err := store.ListAPIKeys(env)
+		var keys []models.APIKey
+		var err error
+		if hasAuth && apiCtx.UserID != "" && !roleAllowed(apiCtx.Role, []string{"admin"}) {
+			ownerStore, ok := store.(APIKeyOwnerStore)
+			if !ok {
+				http.Error(w, "user-scoped listing unavailable", http.StatusInternalServerError)
+				return
+			}
+			keys, err = ownerStore.ListAPIKeysByOwner(apiCtx.UserID, env)
+		} else {
+			keys, err = store.ListAPIKeys(env)
+		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "failed to list api keys", http.StatusBadRequest)
 			return
 		}
 
@@ -155,12 +188,26 @@ func RevokeAPIKeyHandler(store APIKeyStore) http.HandlerFunc {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		if strings.TrimSpace(req.ID) == "" {
+		id := strings.TrimSpace(req.ID)
+		if id == "" {
 			http.Error(w, "id required", http.StatusBadRequest)
 			return
 		}
-		if err := store.RevokeAPIKey(req.ID); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		apiCtx, hasAuth := APIContextFromRequest(r)
+		if hasAuth && apiCtx.UserID != "" && !roleAllowed(apiCtx.Role, []string{"admin"}) {
+			ownerStore, ok := store.(APIKeyOwnerStore)
+			if !ok {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			owned, err := ownerStore.IsAPIKeyOwnedBy(id, apiCtx.UserID)
+			if err != nil || !owned {
+				http.Error(w, "api key not found", http.StatusNotFound)
+				return
+			}
+		}
+		if err := store.RevokeAPIKey(id); err != nil {
+			http.Error(w, "failed to revoke api key", http.StatusBadRequest)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -182,17 +229,38 @@ func RotateAPIKeyHandler(store APIKeyStore) http.HandlerFunc {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		if strings.TrimSpace(req.ID) == "" {
+		id := strings.TrimSpace(req.ID)
+		if id == "" {
 			http.Error(w, "id required", http.StatusBadRequest)
 			return
 		}
-		newKey, err := store.RotateAPIKey(req.ID)
+		apiCtx, hasAuth := APIContextFromRequest(r)
+		if hasAuth && apiCtx.UserID != "" && !roleAllowed(apiCtx.Role, []string{"admin"}) {
+			ownerStore, ok := store.(APIKeyOwnerStore)
+			if !ok {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			owned, err := ownerStore.IsAPIKeyOwnedBy(id, apiCtx.UserID)
+			if err != nil || !owned {
+				http.Error(w, "api key not found", http.StatusNotFound)
+				return
+			}
+		}
+		newKey, err := store.RotateAPIKey(id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "failed to rotate api key", http.StatusBadRequest)
 			return
 		}
+		prefix := "fs_****"
+		if len(newKey) > 12 {
+			prefix = newKey[:10] + "..." + newKey[len(newKey)-4:]
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"api_key": newKey})
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"api_key":    newKey,
+			"key_prefix": prefix,
+		})
 	}
 }
 

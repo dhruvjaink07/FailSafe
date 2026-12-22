@@ -1,12 +1,21 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { useCallback, useEffect, useState } from "react"
+import Link from "next/link"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -16,434 +25,381 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Topbar } from "@/components/topbar"
-import { useRouter } from "next/navigation"
-import { clearAuthToken } from "@/lib/security/auth"
-import {
-  Key,
-  Plus,
-  Copy,
-  Trash2,
-  Shield,
-  Eye,
-  EyeOff,
-  Code,
-  CheckCircle,
-} from "lucide-react"
-import type { ApiKey } from "@/lib/api"
-import { cacheApiKeyMeta, listCachedApiKeys, maskApiKey, removeCachedApiKey, setApiKey } from "@/lib/security/api-key-store"
+import { setApiKey } from "@/lib/security/api-key-store"
 import { useAppStore } from "@/lib/store"
-import { requestClient } from "@/lib/api/request-client"
+import {
+  CheckCircle2,
+  Code,
+  Copy,
+  Eye,
+  Key,
+  LogIn,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Shield,
+  Trash2,
+} from "lucide-react"
 
 type Role = "viewer" | "engineer" | "admin"
+type Env = "dev" | "prod"
+
+type ServerApiKey = {
+  id: string
+  name: string
+  key_prefix: string
+  environment: Env
+  role: Role
+  createdAt: string
+}
+
+const ROLE_STYLES: Record<Role, string> = {
+  admin: "border-rose-500/30 bg-rose-500/10 text-rose-500",
+  engineer: "border-amber-500/30 bg-amber-500/10 text-amber-500",
+  viewer: "border-sky-500/30 bg-sky-500/10 text-sky-500",
+}
+
+const ROLE_ICON: Record<Role, typeof Eye> = {
+  admin: Shield,
+  engineer: Code,
+  viewer: Eye,
+}
 
 export default function ApiKeysPage() {
-  const [apiKeys, setApiKeys] = useState<ApiKey[]>([])
+  const [apiKeys, setApiKeys] = useState<ServerApiKey[]>([])
+  const [loading, setLoading] = useState(true)
+  const [needsAuth, setNeedsAuth] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [createDialogOpen, setCreateDialogOpen] = useState(false)
-  const [newKeyName, setNewKeyName] = useState("")
-  const [newKeyRole, setNewKeyRole] = useState<Role>("viewer")
-  const [newKeyValue, setNewKeyValue] = useState("")
+  const [envFilter, setEnvFilter] = useState<"all" | Env>("all")
+
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newName, setNewName] = useState("")
+  const [newRole, setNewRole] = useState<Role>("engineer")
+  const [newEnv, setNewEnv] = useState<Env>("dev")
   const [creating, setCreating] = useState(false)
-  const [newlyCreatedKey, setNewlyCreatedKey] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [rotatedKey, setRotatedKey] = useState<string | null>(null)
+
+  // Raw secret lives in React memory only until the user closes the modal (never saved in localStorage).
+  const [secretModal, setSecretModal] = useState<{ title: string; key: string; role: Role } | null>(null)
+  const [secretCopied, setSecretCopied] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const [snippetCopied, setSnippetCopied] = useState<string | null>(null)
-  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({})
-  const [keyCopiedId, setKeyCopiedId] = useState<string | null>(null)
-  const [rotateDialogOpen, setRotateDialogOpen] = useState(false)
-  const [rotating, setRotating] = useState(false)
-  const [disabledRotateIds, setDisabledRotateIds] = useState<Record<string, boolean>>({})
+
   const { setCurrentRole } = useAppStore()
-  const router = useRouter()
+
+  const loadKeys = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const query = envFilter === "all" ? "" : `?env=${encodeURIComponent(envFilter)}`
+      const res = await fetch(`/api/api-keys${query}`, { cache: "no-store" })
+      if (res.status === 401) {
+        setNeedsAuth(true)
+        setApiKeys([])
+        return
+      }
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed to load API keys (${res.status})`)
+      }
+      setNeedsAuth(false)
+      setApiKeys(Array.isArray(data) ? data : [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load API keys")
+    } finally {
+      setLoading(false)
+    }
+  }, [envFilter])
 
   useEffect(() => {
-    const cached = listCachedApiKeys()
-    setApiKeys(cached)
-  }, [])
+    loadKeys()
+  }, [loadKeys])
 
   async function handleCreate() {
-    const name = newKeyName.trim()
+    const name = newName.trim()
     if (!name) {
-      setError("Please provide a name for the API key")
+      setError("Please enter a name for the API key.")
       return
     }
     setCreating(true)
+    setError(null)
     try {
-      const newKey = await requestClient<Record<string, string>>("/api/api-keys", {
+      const res = await fetch("/api/api-keys", {
         method: "POST",
-        body: JSON.stringify({
-          name,
-          role: newKeyRole,
-          key: newKeyValue.trim() || undefined,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, role: newRole, environment: newEnv }),
       })
-
-      const id = newKey.id || Math.random().toString(36).substring(2, 11)
-      const fullKey = newKey.key || newKey.api_key || newKey.token || ""
-      const cachedMeta = {
-        id,
-        name: newKeyName,
-        role: newKeyRole,
-        key: fullKey,
-        createdAt: new Date().toISOString(),
-        lastUsed: undefined as string | undefined,
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        setNeedsAuth(true)
+        setCreateOpen(false)
+        return
       }
-      cacheApiKeyMeta(cachedMeta)
-      setApiKey(fullKey)
-      setCurrentRole(newKeyRole)
-      setNewlyCreatedKey(fullKey)
-      setApiKeys(prev => [...prev, cachedMeta])
-      setError(null)
-    } catch (error) {
-      console.error("Failed to create API key:", error)
-      // requestClient throws a parsed error via parseError()
-      const parsed = error as {
-        message?: string
-        code?: string
-        status?: number
-        details?: unknown
+      if (!res.ok || !data.key) {
+        throw new Error(data.error || "Failed to create API key")
       }
-      let msg = parsed?.message || "Failed to create API key"
-      if (parsed?.status) msg = `${msg} (status ${parsed.status})`
-      if (parsed?.details) {
-        try {
-          const d = typeof parsed.details === "string" ? parsed.details : JSON.stringify(parsed.details)
-          msg = `${msg}: ${d}`
-        } catch { /* ignore stringify errors */ }
-      }
-      setError(msg)
+      setCreateOpen(false)
+      setNewName("")
+      setSecretCopied(false)
+      setSecretModal({ title: "API Key Created", key: String(data.key), role: newRole })
+      await loadKeys()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create API key")
     } finally {
       setCreating(false)
     }
   }
 
-  async function handleDelete(id: string) {
+  async function handleRotate(k: ServerApiKey) {
+    setBusyId(k.id)
+    setError(null)
     try {
-      await requestClient(`/api/api-keys/${encodeURIComponent(id)}`, { method: "DELETE" })
+      const res = await fetch(`/api/api-keys/${encodeURIComponent(k.id)}/rotate`, { method: "POST" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.key) {
+        throw new Error(data.error || "Failed to rotate API key")
+      }
+      setSecretCopied(false)
+      setSecretModal({ title: `Rotated "${k.name}"`, key: String(data.key), role: k.role })
+      await loadKeys()
     } catch (err) {
-      console.error("Failed to delete API key on backend, continuing to remove locally:", err)
-    }
-
-    try {
-      removeCachedApiKey(id)
-      setApiKeys(prev => prev.filter(k => k.id !== id))
-    } catch (error) {
-      console.error("Failed to remove API key locally:", error)
-    }
-  }
-
-  async function handleRotate(id: string) {
-    try {
-      setRotating(true)
-      const resp = await requestClient<{ key?: string }>(`/api/api-keys/${encodeURIComponent(id)}/rotate`, { method: "POST" })
-      const newKey = resp.key || ""
-      if (!newKey) throw new Error("No key returned")
-
-      try {
-        const meta = listCachedApiKeys().find(k => k.id === id)
-        if (meta) {
-          const updated = { ...meta, key: newKey }
-          cacheApiKeyMeta(updated)
-          setApiKeys(prev => prev.map(k => k.id === id ? { ...k, key: newKey } : k))
-        }
-      } catch {}
-
-      setRotatedKey(newKey)
-      setRotateDialogOpen(true)
-    } catch (error) {
-      console.error("Failed to rotate API key:", error)
-      const parsed = error as {
-        message?: string
-        code?: string
-        status?: number
-        details?: unknown
-      }
-      // If backend returns 404 for rotate, assume rotation not supported for this key and disable button
-      if (parsed?.status === 404) {
-        setDisabledRotateIds(prev => ({ ...prev, [id]: true }))
-      }
-      let msg = parsed?.message || "Failed to rotate API key"
-      if (parsed?.status) msg = `${msg} (status ${parsed.status})`
-      if (parsed?.details) {
-        try {
-          const d = typeof parsed.details === "string" ? parsed.details : JSON.stringify(parsed.details)
-          msg = `${msg}: ${d}`
-        } catch {}
-      }
-      setError(msg)
+      setError(err instanceof Error ? err.message : "Failed to rotate API key")
     } finally {
-      setRotating(false)
+      setBusyId(null)
     }
   }
 
-  async function handleRevoke(id: string) {
+  async function handleRevoke(k: ServerApiKey) {
+    setBusyId(k.id)
+    setError(null)
     try {
-      await requestClient(`/api/api-keys/${encodeURIComponent(id)}/revoke`, { method: "POST" })
-      removeCachedApiKey(id)
-      setApiKeys(prev => prev.filter(k => k.id !== id))
+      const res = await fetch(`/api/api-keys/${encodeURIComponent(k.id)}/revoke`, { method: "POST" })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || "Failed to revoke API key")
+      }
+      setApiKeys((prev) => prev.filter((item) => item.id !== k.id))
     } catch (err) {
-      console.error("Failed to revoke API key:", err)
+      setError(err instanceof Error ? err.message : "Failed to revoke API key")
+    } finally {
+      setBusyId(null)
     }
   }
 
-  function handleCopy() {
-    if (newlyCreatedKey) {
-      navigator.clipboard.writeText(newlyCreatedKey)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }
+  function copyText(text: string, onDone: () => void) {
+    navigator.clipboard.writeText(text).then(onDone).catch(() => {})
   }
 
-  function copySnippet(id: string, text: string) {
-    try {
-      navigator.clipboard.writeText(text)
-      setSnippetCopied(id)
-      setTimeout(() => setSnippetCopied(null), 2000)
-    } catch (e) {
-      console.error("Failed to copy snippet", e)
-    }
-  }
+  const formatDate = (value: string) =>
+    new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
 
-  function toggleReveal(id: string) {
-    setRevealedKeys(prev => ({ ...prev, [id]: !prev[id] }))
-  }
-
-  function copyKey(id: string) {
-    try {
-      const meta = listCachedApiKeys().find(k => k.id === id)
-      const full = meta?.key || apiKeys.find(k => k.id === id)?.key || ""
-      if (!full) return
-      navigator.clipboard.writeText(full)
-      setKeyCopiedId(id)
-      setTimeout(() => setKeyCopiedId(null), 2000)
-    } catch (e) {
-      console.error("Failed to copy key", e)
-    }
-  }
-
-  function handleCloseDialog() {
-    setCreateDialogOpen(false)
-    setNewKeyName("")
-    setNewKeyRole("viewer")
-    setNewKeyValue("")
-    setNewlyCreatedKey(null)
-    setCopied(false)
-  }
-
-  const getRoleColor = (role: Role) => {
-    switch (role) {
-      case "admin": return "bg-destructive/10 text-destructive border-destructive/20"
-      case "engineer": return "bg-warning/10 text-warning border-warning/20"
-      case "viewer": return "bg-info/10 text-info border-info/20"
-    }
-  }
-
-  const getRoleIcon = (role: Role) => {
-    switch (role) {
-      case "admin": return Shield
-      case "engineer": return Code
-      case "viewer": return Eye
-    }
-  }
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    })
-  }
+  const curlSnippet = `curl -H "x-api-key: YOUR_API_KEY" \\\n  http://localhost:8000/experiments/history`
+  const jsSnippet = `const res = await fetch("http://localhost:8000/experiments/history", {\n  headers: { "x-api-key": process.env.FAILSAFE_API_KEY },\n})`
+  const pySnippet = `import os, requests\nres = requests.get("http://localhost:8000/experiments/history", headers={"x-api-key": os.environ["FAILSAFE_API_KEY"]})`
 
   return (
     <div className="flex min-h-screen flex-col">
-      <Topbar 
-        title="API Keys" 
-        description="Manage API access credentials"
-      />
-      
+      <Topbar title="API Keys" description="Create, rotate, and revoke scoped access keys stored securely in Postgres" />
+
       <div className="flex-1 p-6">
         <div className="mx-auto max-w-4xl space-y-6">
-          <Card>
-            <CardHeader>
-              <div className="flex w-full items-start justify-between gap-4">
-                <div>
-                  <CardTitle>API Key Management</CardTitle>
-                  <CardDescription>Create and manage API keys for programmatic access</CardDescription>
+          <Card className="border-border/80">
+            <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle>Your API Keys</CardTitle>
+                <CardDescription>Keys are SHA-256 hashed server-side; raw secrets are shown once only.</CardDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                  {(["all", "dev", "prod"] as const).map((env) => (
+                    <button
+                      key={env}
+                      type="button"
+                      onClick={() => setEnvFilter(env)}
+                      className={`rounded-md px-2.5 py-1 font-medium uppercase tracking-wide transition-colors ${
+                        envFilter === env ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      {env}
+                    </button>
+                  ))}
                 </div>
-
-                <div className="ml-auto flex items-center gap-2">
-                  <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
-                    <DialogTrigger asChild>
-                      <Button className="bg-primary text-primary-foreground hover:bg-primary/90">
-                        <Plus className="mr-2 h-4 w-4" />
-                        Create Key
+                <Button variant="outline" size="icon" onClick={loadKeys} disabled={loading} aria-label="Refresh API keys">
+                  <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+                </Button>
+                <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+                  <DialogTrigger asChild>
+                    <Button disabled={needsAuth}>
+                      <Plus className="mr-2 h-4 w-4" />
+                      Create Key
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Create API Key</DialogTitle>
+                      <DialogDescription>Choose a label, environment, and least-privilege role.</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="api-key-name">Key Name</Label>
+                        <Input
+                          id="api-key-name"
+                          placeholder="e.g., GitHub Actions CI"
+                          value={newName}
+                          onChange={(e) => setNewName(e.target.value)}
+                        />
+                      </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label htmlFor="api-key-env">Environment</Label>
+                          <Select value={newEnv} onValueChange={(v) => setNewEnv(v as Env)}>
+                            <SelectTrigger id="api-key-env"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="dev">dev (full intensity)</SelectItem>
+                              <SelectItem value="prod">prod (intensity capped at 60)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="api-key-role">Role</Label>
+                          <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
+                            <SelectTrigger id="api-key-role"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="viewer">Viewer (read-only)</SelectItem>
+                              <SelectItem value="engineer">Engineer (run experiments)</SelectItem>
+                              <SelectItem value="admin">Admin (full access)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                    <DialogFooter>
+                      <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+                      <Button onClick={handleCreate} disabled={creating || !newName.trim()}>
+                        {creating ? "Creating…" : "Create Key"}
                       </Button>
-                    </DialogTrigger>
-                    <DialogContent>
-                      {newlyCreatedKey ? (
-                        <>
-                          <DialogHeader>
-                            <DialogTitle className="flex items-center gap-2">
-                              <CheckCircle className="h-5 w-5 text-success" />
-                              API Key Created
-                            </DialogTitle>
-                            <DialogDescription>
-                              Copy your API key now. You will not be able to see it again.
-                            </DialogDescription>
-                          </DialogHeader>
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2">
-                              <Input value={newlyCreatedKey} readOnly className="font-mono" />
-                              <Button variant="outline" size="icon" onClick={handleCopy}>
-                                {copied ? <CheckCircle className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
-                              </Button>
-                            </div>
-                            <div className="rounded-lg border border-warning/20 bg-warning/10 p-3">
-                              <p className="text-sm text-warning">Make sure to store this key securely. It will not be shown again.</p>
-                            </div>
-                          </div>
-                          <DialogFooter>
-                            <Button variant="outline" onClick={() => { if (newlyCreatedKey) { setApiKey(newlyCreatedKey); setCurrentRole(newKeyRole) } }}>Use For This Session</Button>
-                            <Button onClick={handleCloseDialog}>Done</Button>
-                          </DialogFooter>
-                        </>
-                      ) : (
-                        <>
-                          <DialogHeader>
-                            <DialogTitle>Create New API Key</DialogTitle>
-                            <DialogDescription>Generate a new API key for accessing the FailSafe API</DialogDescription>
-                          </DialogHeader>
-                          <div className="space-y-4">
-                            <div className="space-y-2">
-                              <Label htmlFor="key-name">Key Name</Label>
-                              <Input id="key-name" placeholder="e.g., CI/CD Pipeline" value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} />
-                            </div>
-                            <div className="space-y-2">
-                              <Label>Role</Label>
-                              <Select value={newKeyRole} onValueChange={(v) => setNewKeyRole(v as Role)}>
-                                <SelectTrigger><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="viewer"><div className="flex items-center gap-2"><Eye className="h-4 w-4" />Viewer - Read-only access</div></SelectItem>
-                                  <SelectItem value="engineer"><div className="flex items-center gap-2"><Code className="h-4 w-4" />Engineer - Create and run experiments</div></SelectItem>
-                                  <SelectItem value="admin"><div className="flex items-center gap-2"><Shield className="h-4 w-4" />Admin - Full access</div></SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div className="space-y-2">
-                              <Label htmlFor="backend-key">Existing Backend API Key (Optional)</Label>
-                              <Input id="backend-key" placeholder="Paste backend key to use it directly" value={newKeyValue} onChange={(e) => setNewKeyValue(e.target.value)} />
-                              <p className="text-xs text-muted-foreground">If empty, FailSafe generates a local key. Paste your backend key here for real backend auth.</p>
-                            </div>
-                          </div>
-                          <DialogFooter>
-                            <Button variant="outline" onClick={handleCloseDialog}>Cancel</Button>
-                            <Button onClick={handleCreate} disabled={creating || !newKeyName}>{creating ? "Creating..." : "Create Key"}</Button>
-                          </DialogFooter>
-                        </>
-                      )}
-                    </DialogContent>
-                  </Dialog>
-
-                  <Dialog open={rotateDialogOpen} onOpenChange={setRotateDialogOpen}>
-                    <DialogContent>
-                      {rotatedKey ? (
-                        <>
-                          <DialogHeader>
-                            <DialogTitle className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-success" />API Key Rotated</DialogTitle>
-                            <DialogDescription>A new key was generated. Copy it now — it will not be shown again.</DialogDescription>
-                          </DialogHeader>
-                          <div className="space-y-4">
-                            <div className="flex items-center gap-2">
-                              <Input value={rotatedKey} readOnly className="font-mono" />
-                              <Button variant="outline" size="icon" onClick={() => navigator.clipboard.writeText(rotatedKey || "")}><Copy className="h-4 w-4" /></Button>
-                            </div>
-                          </div>
-                          <DialogFooter>
-                            <Button onClick={() => setRotateDialogOpen(false)}>Done</Button>
-                          </DialogFooter>
-                        </>
-                      ) : (
-                        <div className="p-4">Rotating key...</div>
-                      )}
-                    </DialogContent>
-                  </Dialog>
-                </div>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               </div>
             </CardHeader>
+
             <CardContent>
-              {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
-              {apiKeys.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-center">
-                  <Key className="h-12 w-12 text-muted-foreground/50" />
-                  <p className="mt-4 text-muted-foreground">No API keys found</p>
-                  <p className="text-sm text-muted-foreground">Create your first API key to get started</p>
+              {error && (
+                <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+
+              {needsAuth ? (
+                <div className="flex flex-col items-center justify-center gap-4 py-12 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/30 bg-primary/10">
+                    <LogIn className="h-5 w-5 text-primary" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-medium">Sign in to manage your API keys</p>
+                    <p className="text-sm text-muted-foreground">Each account owns its own isolated keys with rotation and revocation.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button asChild><Link href="/signin">Sign in</Link></Button>
+                    <Button variant="outline" asChild><Link href="/signup">Create account</Link></Button>
+                  </div>
+                </div>
+              ) : loading ? (
+                <div className="space-y-3">
+                  {[1, 2].map((i) => (
+                    <div key={i} className="h-18 animate-pulse rounded-xl border border-border/60 bg-muted/40" />
+                  ))}
+                </div>
+              ) : apiKeys.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+                  <Key className="h-10 w-10 text-muted-foreground/40" />
+                  <p className="font-medium text-muted-foreground">No API keys yet</p>
+                  <p className="text-xs text-muted-foreground">Create your first key to start calling the FailSafe API.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                    {apiKeys.map((apiKey) => {
-                    const RoleIcon = getRoleIcon(apiKey.role)
-                    const revealed = !!revealedKeys[apiKey.id]
-                    const meta = listCachedApiKeys().find(k => k.id === apiKey.id)
-                    const full = meta?.key || apiKey.key || ""
-                    const displayed = revealed ? full : maskApiKey(full)
+                  {apiKeys.map((apiKey) => {
+                    const RoleIcon = ROLE_ICON[apiKey.role] || Eye
+                    const busy = busyId === apiKey.id
                     return (
-                      <div key={apiKey.id} className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex items-start gap-4 min-w-0">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10"><Key className="h-5 w-5 text-primary" /></div>
+                      <div
+                        key={apiKey.id}
+                        className="flex flex-col gap-3 rounded-xl border border-border/70 bg-background/60 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10">
+                            <Key className="h-4 w-4 text-primary" />
+                          </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h4 className="font-medium truncate">{apiKey.name}</h4>
-                              <Badge variant="outline" className={getRoleColor(apiKey.role)}>
-                                <RoleIcon className="mr-1 h-3 w-3" />{apiKey.role}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate font-medium">{apiKey.name}</span>
+                              <Badge variant="outline" className={`capitalize ${ROLE_STYLES[apiKey.role] || ""}`}>
+                                <RoleIcon className="mr-1 h-3 w-3" />
+                                {apiKey.role}
+                              </Badge>
+                              <Badge variant="secondary" className="font-mono text-[10px] uppercase">
+                                {apiKey.environment}
                               </Badge>
                             </div>
-                            <p className="mt-1 font-mono text-sm text-muted-foreground truncate max-w-full">{displayed}</p>
-                            <p className="mt-1 text-xs text-muted-foreground">Created {formatDate(apiKey.createdAt)}{apiKey.lastUsed && ` · Last used ${formatDate(apiKey.lastUsed)}`}</p>
+                            <p className="mt-1 font-mono text-xs text-muted-foreground">{apiKey.key_prefix}</p>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">Created {formatDate(apiKey.createdAt)}</p>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 sm:shrink-0">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={() => toggleReveal(apiKey.id)} title={revealed ? "Hide key" : "Reveal key"} aria-label="Reveal key">
-                            {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={() => copyKey(apiKey.id)} title="Copy key" aria-label="Copy key">
-                            {keyCopiedId === apiKey.id ? <CheckCircle className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground"
-                            onClick={() => handleRotate(apiKey.id)}
-                            disabled={rotating || !!disabledRotateIds[apiKey.id]}
-                            title={disabledRotateIds[apiKey.id] ? "Rotation not supported" : "Rotate key"}
-                          >
-                            <Key className="h-4 w-4" />
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={() => handleRevoke(apiKey.id)} title="Revoke key"><Shield className="h-4 w-4" /></Button>
+                        <div className="flex items-center gap-1.5 sm:shrink-0">
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" title="Delete key"><Trash2 className="h-4 w-4" /></Button>
+                              <Button variant="outline" size="sm" disabled={busy} aria-label={`Rotate ${apiKey.name}`}>
+                                <RotateCw className={`mr-1.5 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+                                Rotate
+                              </Button>
                             </AlertDialogTrigger>
                             <AlertDialogContent>
                               <AlertDialogHeader>
-                                <AlertDialogTitle>Delete API Key</AlertDialogTitle>
-                                <AlertDialogDescription>Are you sure you want to delete "{apiKey.name}"? This action cannot be undone and any applications using this key will stop working.</AlertDialogDescription>
+                                <AlertDialogTitle>Rotate &ldquo;{apiKey.name}&rdquo;?</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  The existing key stops working immediately and a new secret will be generated once.
+                                </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>
                                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                <AlertDialogAction onClick={() => handleDelete(apiKey.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Delete</AlertDialogAction>
+                                <AlertDialogAction onClick={() => handleRotate(apiKey)}>Rotate Key</AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                disabled={busy}
+                                className="text-muted-foreground hover:text-destructive"
+                                aria-label={`Revoke ${apiKey.name}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>Revoke &ldquo;{apiKey.name}&rdquo;?</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  This permanently deletes the key. Any service using it will immediately receive 401 Unauthorized.
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                  onClick={() => handleRevoke(apiKey)}
+                                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                >
+                                  Revoke Key
+                                </AlertDialogAction>
                               </AlertDialogFooter>
                             </AlertDialogContent>
                           </AlertDialog>
@@ -456,31 +412,87 @@ export default function ApiKeysPage() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Using API Keys</CardTitle>
-              <CardDescription>How to authenticate with the FailSafe API</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="rounded-lg border border-border bg-card p-4">
-                <div className="flex items-start justify-between">
-                  <p className="text-sm font-medium">HTTP Header</p>
-                  <Button variant="ghost" size="icon" onClick={() => copySnippet("header", "x-api-key: fs_your_api_key_here") }>
-                    {snippetCopied === "header" ? <CheckCircle className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
-                  </Button>
-                </div>
-                <pre className="mt-2 overflow-x-auto font-mono text-sm text-muted-foreground">x-api-key: fs_your_api_key_here</pre>
+          {/* One-time secret modal (never persisted to localStorage) */}
+          <Dialog open={Boolean(secretModal)} onOpenChange={(open) => { if (!open) setSecretModal(null) }}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                  {secretModal?.title}
+                </DialogTitle>
+                <DialogDescription>
+                  Copy this secret now. For your security, FailSafe stores only a SHA-256 hash and cannot show it again.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex items-center gap-2">
+                <Input readOnly value={secretModal?.key ?? ""} className="font-mono text-xs" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Copy secret key"
+                  onClick={() => secretModal && copyText(secretModal.key, () => {
+                    setSecretCopied(true)
+                    setTimeout(() => setSecretCopied(false), 2000)
+                  })}
+                >
+                  {secretCopied ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+                </Button>
               </div>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (secretModal) {
+                      setApiKey(secretModal.key)
+                      setCurrentRole(secretModal.role)
+                    }
+                    setSecretModal(null)
+                  }}
+                >
+                  Use in This Session
+                </Button>
+                <Button onClick={() => setSecretModal(null)}>Done</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
-              <div className="rounded-lg border border-border bg-card p-4">
-                <div className="flex items-start justify-between">
-                  <p className="text-sm font-medium">cURL Example</p>
-                  <Button variant="ghost" size="icon" onClick={() => copySnippet("curl", 'curl -X GET\n  -H "x-api-key: fs_your_api_key_here"\n  -H "Content-Type: application/json"\n  https://your-domain.com/api/experiments')}>
-                    {snippetCopied === "curl" ? <CheckCircle className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
-                  </Button>
-                </div>
-                <pre className="mt-2 overflow-x-auto font-mono text-sm text-muted-foreground">{`curl -X GET\n  -H "x-api-key: fs_your_api_key_here"\n  -H "Content-Type: application/json"\n  https://your-domain.com/api/experiments`}</pre>
-              </div>
+          {/* Quickstart Snippets */}
+          <Card className="border-border/80">
+            <CardHeader>
+              <CardTitle className="text-base">Quickstart</CardTitle>
+              <CardDescription>Pass your key using the <code className="font-mono">x-api-key</code> header</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Tabs defaultValue="curl">
+                <TabsList>
+                  <TabsTrigger value="curl">cURL</TabsTrigger>
+                  <TabsTrigger value="js">JavaScript</TabsTrigger>
+                  <TabsTrigger value="py">Python</TabsTrigger>
+                </TabsList>
+                {[
+                  { id: "curl", code: curlSnippet },
+                  { id: "js", code: jsSnippet },
+                  { id: "py", code: pySnippet },
+                ].map((tab) => (
+                  <TabsContent key={tab.id} value={tab.id} className="relative mt-3">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="absolute right-2 top-2 h-8 w-8"
+                      aria-label={`Copy ${tab.id} snippet`}
+                      onClick={() => copyText(tab.code, () => {
+                        setSnippetCopied(tab.id)
+                        setTimeout(() => setSnippetCopied(null), 2000)
+                      })}
+                    >
+                      {snippetCopied === tab.id ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+                    </Button>
+                    <pre className="overflow-x-auto rounded-xl border border-border/70 bg-muted/40 p-4 pr-12 font-mono text-xs">
+                      {tab.code}
+                    </pre>
+                  </TabsContent>
+                ))}
+              </Tabs>
             </CardContent>
           </Card>
         </div>

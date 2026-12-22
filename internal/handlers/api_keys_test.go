@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,6 +46,77 @@ func (f *fakeAPIKeyStore) ListAPIKeys(environment string) ([]models.APIKey, erro
 		}
 	}
 	return res, nil
+}
+
+func (f *fakeAPIKeyStore) ListAPIKeysByOwner(ownerID, environment string) ([]models.APIKey, error) {
+	res := make([]models.APIKey, 0)
+	for _, v := range f.keys {
+		if v.OwnerID == ownerID && (environment == "" || v.Environment == environment) {
+			res = append(res, *v)
+		}
+	}
+	return res, nil
+}
+
+func (f *fakeAPIKeyStore) IsAPIKeyOwnedBy(id, ownerID string) (bool, error) {
+	for _, v := range f.keys {
+		if v.ID == id && v.OwnerID == ownerID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func TestSelfServeAPIKeyOwnership(t *testing.T) {
+	store := &fakeAPIKeyStore{keys: map[string]*models.APIKey{
+		"h1": {ID: "k-alice", OwnerID: "alice", Role: "engineer", Environment: "dev", KeyPrefix: "fs_dev_...1111"},
+		"h2": {ID: "k-bob", OwnerID: "bob", Role: "engineer", Environment: "dev", KeyPrefix: "fs_dev_...2222"},
+	}}
+	aliceCtx := models.APIContext{UserID: "alice", Role: "engineer"}
+
+	// Alice cannot mint admin keys
+	createHandler := CreateAPIKeyHandler(store, "bootstrap-secret")
+	adminReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"admin","name":"oops"}`))
+	adminReq = adminReq.WithContext(context.WithValue(adminReq.Context(), apiContextKey, aliceCtx))
+	adminRes := httptest.NewRecorder()
+	createHandler(adminRes, adminReq)
+	if adminRes.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for engineer minting admin key, got %d", adminRes.Code)
+	}
+
+	// Alice can mint engineer keys
+	engReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"engineer","name":"ci"}`))
+	engReq = engReq.WithContext(context.WithValue(engReq.Context(), apiContextKey, aliceCtx))
+	engRes := httptest.NewRecorder()
+	createHandler(engRes, engReq)
+	if engRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 for engineer minting engineer key, got %d", engRes.Code)
+	}
+
+	// Alice lists only her own keys
+	listReq := httptest.NewRequest(http.MethodGet, "/internal/api-keys", nil)
+	listReq = listReq.WithContext(context.WithValue(listReq.Context(), apiContextKey, aliceCtx))
+	listRes := httptest.NewRecorder()
+	ListAPIKeysHandler(store)(listRes, listReq)
+	var listBody struct {
+		Count int             `json:"count"`
+		Items []models.APIKey `json:"items"`
+	}
+	if err := json.Unmarshal(listRes.Body.Bytes(), &listBody); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if listBody.Count != 1 || listBody.Items[0].ID != "k-alice" {
+		t.Fatalf("expected only k-alice, got %+v", listBody)
+	}
+
+	// Alice cannot revoke Bob's key
+	revokeBob := httptest.NewRequest(http.MethodPost, "/internal/api-keys/revoke", strings.NewReader(`{"id":"k-bob"}`))
+	revokeBob = revokeBob.WithContext(context.WithValue(revokeBob.Context(), apiContextKey, aliceCtx))
+	revokeBobRes := httptest.NewRecorder()
+	RevokeAPIKeyHandler(store)(revokeBobRes, revokeBob)
+	if revokeBobRes.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 revoking another user's key, got %d", revokeBobRes.Code)
+	}
 }
 
 func (f *fakeAPIKeyStore) RevokeAPIKey(id string) error           { return nil }

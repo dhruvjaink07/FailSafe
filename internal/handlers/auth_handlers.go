@@ -43,6 +43,11 @@ func SignupHandler(db UserStore) http.HandlerFunc {
 			http.Error(w, "password must be at least 8 characters", http.StatusBadRequest)
 			return
 		}
+		secret := os.Getenv("JWT_SECRET")
+		if secret == "" {
+			http.Error(w, "server auth misconfigured: JWT_SECRET not set", http.StatusInternalServerError)
+			return
+		}
 		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			http.Error(w, "failed to process password", http.StatusInternalServerError)
@@ -53,8 +58,19 @@ func SignupHandler(db UserStore) http.HandlerFunc {
 			http.Error(w, "failed to create user", http.StatusBadRequest)
 			return
 		}
+		claims := jwt.MapClaims{"sub": id, "role": "engineer", "exp": time.Now().Add(24 * time.Hour).Unix()}
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+		signed, err := token.SignedString([]byte(secret))
+		if err != nil {
+			http.Error(w, "token error", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"user_id": id})
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"user_id": id,
+			"token":   signed,
+			"role":    "engineer",
+		})
 	}
 }
 

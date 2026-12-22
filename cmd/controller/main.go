@@ -71,14 +71,23 @@ func main() {
 	wrap := func(action string, roles []string, next http.HandlerFunc) http.HandlerFunc {
 		return handlers.RequireAPIKey(db, roles, action, next)
 	}
+	wrapUserOrKey := func(action string, roles []string, next http.HandlerFunc) http.HandlerFunc {
+		return handlers.JWTMiddleware(func(w http.ResponseWriter, r *http.Request) {
+			if ctx, ok := handlers.APIContextFromRequest(r); ok && ctx.UserID != "" {
+				next(w, r)
+				return
+			}
+			handlers.RequireAPIKey(db, roles, action, next)(w, r)
+		})
+	}
 	_ = keyCreateRoles
-	// API key creation supports optional JWT auth for user-owned keys
+	// API key creation supports either signed-in JWT users (viewer/engineer) or admin/bootstrap token
 	http.HandleFunc("/internal/api-keys/create", handlers.JWTMiddleware(handlers.CreateAPIKeyHandler(db, os.Getenv("API_KEY_BOOTSTRAP_TOKEN"))))
 	http.HandleFunc("/internal/auth/signup", handlers.SignupHandler(db))
 	http.HandleFunc("/internal/auth/signin", handlers.SigninHandler(db))
-	http.HandleFunc("/internal/api-keys", wrap("list_api_keys", metricsRoles, handlers.ListAPIKeysHandler(db)))
-	http.HandleFunc("/internal/api-keys/revoke", wrap("revoke_api_key", []string{"admin"}, handlers.RevokeAPIKeyHandler(db)))
-	http.HandleFunc("/internal/api-keys/rotate", wrap("rotate_api_key", []string{"admin"}, handlers.RotateAPIKeyHandler(db)))
+	http.HandleFunc("/internal/api-keys", wrapUserOrKey("list_api_keys", metricsRoles, handlers.ListAPIKeysHandler(db)))
+	http.HandleFunc("/internal/api-keys/revoke", wrapUserOrKey("revoke_api_key", []string{"admin"}, handlers.RevokeAPIKeyHandler(db)))
+	http.HandleFunc("/internal/api-keys/rotate", wrapUserOrKey("rotate_api_key", []string{"admin"}, handlers.RotateAPIKeyHandler(db)))
 	http.HandleFunc("/environment/containers", wrap("list_containers", metricsRoles, handlers.DockerContainersListHandler(dockerManager)))
 	http.HandleFunc("/environment/containers/start", wrap("start_container", startRoles, handlers.DockerContainerStartHandler(dockerManager)))
 	http.HandleFunc("/environment/docker/engine/start", wrap("start_docker_engine", startRoles, handlers.DockerEngineStartHandler(dockerManager)))

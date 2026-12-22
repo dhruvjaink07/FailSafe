@@ -13,29 +13,41 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify(body),
     })
 
-    const payload = await backendResp.json().catch(() => ({}))
-
-    if (!backendResp.ok) {
-      return NextResponse.json({ error: payload.error || payload.message || "Sign-in failed" }, { status: backendResp.status || 503 })
+    const raw = await backendResp.text()
+    let payload: Record<string, unknown> = {}
+    try {
+      payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      payload = { error: raw.trim() || "Sign-in failed" }
     }
 
-    // If backend returned a token, set it as an httpOnly cookie
-    const token = typeof payload.token === "string" ? payload.token : (typeof payload.jwt === "string" ? payload.jwt : null)
+    if (!backendResp.ok) {
+      return NextResponse.json(
+        { error: String(payload.error || payload.message || "Sign-in failed") },
+        { status: backendResp.status || 503 },
+      )
+    }
+
+    const token =
+      typeof payload.token === "string"
+        ? payload.token
+        : typeof payload.jwt === "string"
+          ? payload.jwt
+          : null
 
     const res = NextResponse.json(payload)
     if (token) {
-      const secure = process.env.NODE_ENV === "production"
       res.cookies.set("failsafe_auth", token, {
         httpOnly: true,
         sameSite: "lax",
         path: "/",
-        secure,
-        maxAge: 60 * 60 * 24 * 7, // 7 days
+        secure: process.env.NODE_ENV === "production",
+        maxAge: 60 * 60 * 24, // matches backend 24h JWT exp
       })
     }
 
     return res
-  } catch (err) {
+  } catch {
     return NextResponse.json({ error: "Failed to sign in" }, { status: 500 })
   }
 }
