@@ -48,6 +48,7 @@ export async function GET(request: NextRequest) {
         role: String(k.role || "viewer"),
         usage_count: Number(k.usage_count || 0),
         last_used_at: typeof k.last_used_at === "string" ? k.last_used_at : null,
+        expires_at: typeof k.expires_at === "string" ? k.expires_at : null,
         createdAt: String(k.created_at || new Date().toISOString()),
       })),
     )
@@ -70,10 +71,15 @@ export async function POST(request: NextRequest) {
       name?: string
       role?: string
       environment?: string
+      expires_in_days?: number
     }
     const name = body.name?.trim() || ""
     const role = body.role?.trim().toLowerCase() || ""
     const environment = body.environment?.trim().toLowerCase() || BACKEND_ENVIRONMENT
+    const expiresInDays = Number(body.expires_in_days || 0)
+    if (!Number.isFinite(expiresInDays) || expiresInDays < 0 || expiresInDays > 3650) {
+      return NextResponse.json({ error: "Invalid expiration window" }, { status: 400 })
+    }
 
     if (!name || !role) {
       return NextResponse.json({ error: "Name and role are required" }, { status: 400 })
@@ -92,7 +98,12 @@ export async function POST(request: NextRequest) {
         "content-type": "application/json",
         Authorization: `Bearer ${authorization}`,
       },
-      body: JSON.stringify({ environment, role, name }),
+      body: JSON.stringify({
+        environment,
+        role,
+        name,
+        ...(expiresInDays > 0 ? { expires_in_days: Math.round(expiresInDays) } : {}),
+      }),
     })
 
     const raw = await backendResp.text()

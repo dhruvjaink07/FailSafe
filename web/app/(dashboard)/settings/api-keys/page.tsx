@@ -58,6 +58,7 @@ type ServerApiKey = {
   role: Role
   usage_count: number
   last_used_at: string | null
+  expires_at: string | null
   createdAt: string
 }
 
@@ -117,6 +118,7 @@ export default function ApiKeysPage() {
   const [newName, setNewName] = useState("")
   const [newRole, setNewRole] = useState<Role>("engineer")
   const [newEnv, setNewEnv] = useState<Env>("dev")
+  const [newExpiryDays, setNewExpiryDays] = useState<string>("0")
   const [creating, setCreating] = useState(false)
 
   // Raw secret lives in React memory only until the user closes the modal (never saved in localStorage).
@@ -199,7 +201,12 @@ export default function ApiKeysPage() {
       const res = await fetch("/api/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, role: newRole, environment: newEnv }),
+        body: JSON.stringify({
+          name,
+          role: newRole,
+          environment: newEnv,
+          expires_in_days: Number(newExpiryDays) || 0,
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (res.status === 401) {
@@ -389,6 +396,18 @@ export default function ApiKeysPage() {
                           </Select>
                         </div>
                       </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="api-key-expiry">Expiration</Label>
+                        <Select value={newExpiryDays} onValueChange={setNewExpiryDays}>
+                          <SelectTrigger id="api-key-expiry"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="0">Never expires</SelectItem>
+                            <SelectItem value="30">30 days</SelectItem>
+                            <SelectItem value="90">90 days</SelectItem>
+                            <SelectItem value="365">1 year</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
                     <DialogFooter>
                       <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
@@ -464,6 +483,14 @@ export default function ApiKeysPage() {
                               Created {formatDate(apiKey.createdAt)} ·{" "}
                               <span className="font-mono text-foreground/80">{(apiKey.usage_count || 0).toLocaleString()}</span> requests ·{" "}
                               {formatRelative(apiKey.last_used_at)}
+                              {apiKey.expires_at ? (
+                                <>
+                                  {" · "}
+                                  <span className={new Date(apiKey.expires_at).getTime() < Date.now() ? "text-destructive font-medium" : ""}>
+                                    {new Date(apiKey.expires_at).getTime() < Date.now() ? "Expired" : `Expires ${formatDate(apiKey.expires_at)}`}
+                                  </span>
+                                </>
+                              ) : null}
                             </p>
                           </div>
                         </div>

@@ -64,10 +64,16 @@ var roleRank = map[string]int{
 	"admin":    3,
 }
 
+// Optional interface implemented by Postgres for API keys with expiration dates.
+type APIKeyExpiryStore interface {
+	CreateAPIKeyWithExpiry(environment, role, name, ownerID string, expiresAt *time.Time) (string, error)
+}
+
 type createAPIKeyRequest struct {
-	Environment string `json:"environment"`
-	Role        string `json:"role"`
-	Name        string `json:"name"`
+	Environment   string `json:"environment"`
+	Role          string `json:"role"`
+	Name          string `json:"name"`
+	ExpiresInDays int    `json:"expires_in_days"`
 }
 
 func APIContextFromRequest(r *http.Request) (models.APIContext, bool) {
@@ -87,6 +93,14 @@ func RequireAPIKey(store APIKeyStore, allowedRoles []string, action string, next
 		apiKey, err := store.LookupAPIKeyByHash(hex.EncodeToString(hash[:]))
 		if err != nil || apiKey == nil {
 			http.Error(w, "invalid api key", http.StatusUnauthorized)
+			return
+		}
+		if apiKey.RevokedAt != nil {
+			http.Error(w, "api key revoked", http.StatusUnauthorized)
+			return
+		}
+		if apiKey.ExpiresAt != nil && time.Now().After(*apiKey.ExpiresAt) {
+			http.Error(w, "api key expired", http.StatusUnauthorized)
 			return
 		}
 
@@ -221,8 +235,24 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			}
 		}
 
+		var expiresAt *time.Time
+		if req.ExpiresInDays < 0 || req.ExpiresInDays > 3650 {
+			http.Error(w, "expires_in_days must be between 0 and 3650", http.StatusBadRequest)
+			return
+		}
+		if req.ExpiresInDays > 0 {
+			t := time.Now().UTC().Add(time.Duration(req.ExpiresInDays) * 24 * time.Hour)
+			expiresAt = &t
+		}
+
 		ownerID := apiCtx.UserID
-		raw, err := store.CreateAPIKey(env, role, req.Name, ownerID)
+		var raw string
+		var err error
+		if expStore, ok := store.(APIKeyExpiryStore); ok && expiresAt != nil {
+			raw, err = expStore.CreateAPIKeyWithExpiry(env, role, req.Name, ownerID, expiresAt)
+		} else {
+			raw, err = store.CreateAPIKey(env, role, req.Name, ownerID)
+		}
 		if err != nil {
 			http.Error(w, "failed to create api key", http.StatusBadRequest)
 			return
@@ -233,14 +263,18 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			prefix = raw[:10] + "..." + raw[len(raw)-4:]
 		}
 		log.Printf("api_key_owner=%s endpoint=%s timestamp=%s action=create_api_key env=%s role=%s", ownerID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), env, role)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		resp := map[string]string{
 			"api_key":     raw,
 			"key_prefix":  prefix,
 			"name":        strings.TrimSpace(req.Name),
 			"environment": env,
 			"role":        role,
-		})
+		}
+		if expiresAt != nil {
+			resp["expires_at"] = expiresAt.Format(time.RFC3339)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
 	}
 }
 

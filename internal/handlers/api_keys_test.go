@@ -284,6 +284,83 @@ func TestRequireAPIKeyRecordsDetailedUsageAndOwnership(t *testing.T) {
 	}
 }
 
+func TestRequireAPIKeyRejectsExpiredAndRevoked(t *testing.T) {
+	expiredRaw := "fs_expired"
+	revokedRaw := "fs_revoked"
+	expHash := sha256.Sum256([]byte(expiredRaw))
+	revHash := sha256.Sum256([]byte(revokedRaw))
+	past := time.Now().Add(-time.Hour)
+
+	store := &fakeAPIKeyStore{keys: map[string]*models.APIKey{
+		hex.EncodeToString(expHash[:]): {ID: "e1", Role: "engineer", ExpiresAt: &past},
+		hex.EncodeToString(revHash[:]): {ID: "r1", Role: "engineer", RevokedAt: &past},
+	}}
+	protected := RequireAPIKey(store, []string{"engineer"}, "test", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	expReq := httptest.NewRequest(http.MethodGet, "/test", nil)
+	expReq.Header.Set("x-api-key", expiredRaw)
+	expRes := httptest.NewRecorder()
+	protected(expRes, expReq)
+	if expRes.Code != http.StatusUnauthorized || !strings.Contains(expRes.Body.String(), "expired") {
+		t.Fatalf("expected 401 expired, got %d: %s", expRes.Code, expRes.Body.String())
+	}
+
+	revReq := httptest.NewRequest(http.MethodGet, "/test", nil)
+	revReq.Header.Set("x-api-key", revokedRaw)
+	revRes := httptest.NewRecorder()
+	protected(revRes, revReq)
+	if revRes.Code != http.StatusUnauthorized || !strings.Contains(revRes.Body.String(), "revoked") {
+		t.Fatalf("expected 401 revoked, got %d: %s", revRes.Code, revRes.Body.String())
+	}
+}
+
+func TestRateLimitAndOptionalCollectorGuard(t *testing.T) {
+	limited := RateLimit(2, time.Minute, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/internal/auth/signin", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		res := httptest.NewRecorder()
+		limited(res, req)
+		if i < 2 && res.Code != http.StatusOK {
+			t.Fatalf("req %d expected 200, got %d", i, res.Code)
+		}
+		if i == 2 && res.Code != http.StatusTooManyRequests {
+			t.Fatalf("req 3 expected 429, got %d", res.Code)
+		}
+	}
+
+	// Open when unset
+	open := OptionalCollectorOrAPIKey(&fakeAPIKeyStore{}, "", "ingest", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	r1 := httptest.NewRecorder()
+	open(r1, httptest.NewRequest(http.MethodPost, "/frontend/metrics", nil))
+	if r1.Code != http.StatusOK {
+		t.Fatalf("expected 200 when collector token unset, got %d", r1.Code)
+	}
+
+	// Enforced when set
+	guarded := OptionalCollectorOrAPIKey(&fakeAPIKeyStore{}, "col-secret", "ingest", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	r2 := httptest.NewRecorder()
+	guarded(r2, httptest.NewRequest(http.MethodPost, "/frontend/metrics", nil))
+	if r2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without collector token, got %d", r2.Code)
+	}
+	reqOk := httptest.NewRequest(http.MethodPost, "/frontend/metrics", nil)
+	reqOk.Header.Set("x-collector-token", "col-secret")
+	r3 := httptest.NewRecorder()
+	guarded(r3, reqOk)
+	if r3.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid collector token, got %d", r3.Code)
+	}
+}
+
 func (f *fakeAPIKeyStore) RevokeAPIKey(id string) error           { return nil }
 func (f *fakeAPIKeyStore) RotateAPIKey(id string) (string, error) { return "rotated-fake-key", nil }
 

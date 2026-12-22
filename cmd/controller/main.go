@@ -63,7 +63,12 @@ func main() {
 	http.HandleFunc("/health", handlers.HealthHandler())
 	http.HandleFunc("/upload/apk", handlers.UploadAPKHandler())
 	http.HandleFunc("/scenarios/presets", handlers.ScenarioPresetsHandler())
-	http.HandleFunc("/frontend/metrics", handlers.FrontendMetricsHandler(orch))
+
+	collectorToken := os.Getenv("COLLECTOR_INGEST_TOKEN")
+	collectorGuard := func(action string, next http.HandlerFunc) http.HandlerFunc {
+		return handlers.OptionalCollectorOrAPIKey(db, collectorToken, action, next)
+	}
+	http.HandleFunc("/frontend/metrics", collectorGuard("ingest_frontend_metrics", handlers.FrontendMetricsHandler(orch)))
 
 	startRoles := []string{"engineer", "admin"}
 	metricsRoles := []string{"viewer", "engineer", "admin"}
@@ -82,26 +87,26 @@ func main() {
 	}
 	_ = keyCreateRoles
 	// API key creation supports either signed-in JWT users (viewer/engineer) or admin/bootstrap token
-	http.HandleFunc("/internal/api-keys/create", handlers.JWTMiddleware(handlers.CreateAPIKeyHandler(db, os.Getenv("API_KEY_BOOTSTRAP_TOKEN"))))
-	http.HandleFunc("/internal/auth/signup", handlers.SignupHandler(db))
-	http.HandleFunc("/internal/auth/signin", handlers.SigninHandler(db))
-	http.HandleFunc("/internal/api-keys", wrapUserOrKey("list_api_keys", metricsRoles, handlers.ListAPIKeysHandler(db)))
-	http.HandleFunc("/internal/api-keys/usage", wrapUserOrKey("read_api_key_usage", metricsRoles, handlers.APIKeyUsageHandler(db)))
-	http.HandleFunc("/internal/api-keys/revoke", wrapUserOrKey("revoke_api_key", []string{"admin"}, handlers.RevokeAPIKeyHandler(db)))
-	http.HandleFunc("/internal/api-keys/rotate", wrapUserOrKey("rotate_api_key", []string{"admin"}, handlers.RotateAPIKeyHandler(db)))
+	http.HandleFunc("/internal/api-keys/create", handlers.RateLimit(60, time.Minute, handlers.JWTMiddleware(handlers.CreateAPIKeyHandler(db, os.Getenv("API_KEY_BOOTSTRAP_TOKEN")))))
+	http.HandleFunc("/internal/auth/signup", handlers.RateLimit(20, time.Minute, handlers.SignupHandler(db)))
+	http.HandleFunc("/internal/auth/signin", handlers.RateLimit(20, time.Minute, handlers.SigninHandler(db)))
+	http.HandleFunc("/internal/api-keys", handlers.RateLimit(60, time.Minute, wrapUserOrKey("list_api_keys", metricsRoles, handlers.ListAPIKeysHandler(db))))
+	http.HandleFunc("/internal/api-keys/usage", handlers.RateLimit(60, time.Minute, wrapUserOrKey("read_api_key_usage", metricsRoles, handlers.APIKeyUsageHandler(db))))
+	http.HandleFunc("/internal/api-keys/revoke", handlers.RateLimit(60, time.Minute, wrapUserOrKey("revoke_api_key", []string{"admin"}, handlers.RevokeAPIKeyHandler(db))))
+	http.HandleFunc("/internal/api-keys/rotate", handlers.RateLimit(60, time.Minute, wrapUserOrKey("rotate_api_key", []string{"admin"}, handlers.RotateAPIKeyHandler(db))))
 	http.HandleFunc("/environment/containers", wrap("list_containers", metricsRoles, handlers.DockerContainersListHandler(dockerManager)))
 	http.HandleFunc("/environment/containers/start", wrap("start_container", startRoles, handlers.DockerContainerStartHandler(dockerManager)))
 	http.HandleFunc("/environment/docker/engine/start", wrap("start_docker_engine", startRoles, handlers.DockerEngineStartHandler(dockerManager)))
 
 	// Platform-scoped routes for lifecycle/status/metrics.
 	http.HandleFunc("/experiments/backend/start", wrap("start_experiment", startRoles, handlers.ExperimentBackendStartHandler(orch)))
-	http.HandleFunc("/experiments/backend/status", handlers.ExperimentBackendStatusHandler(orch))
+	http.HandleFunc("/experiments/backend/status", collectorGuard("read_status", handlers.ExperimentBackendStatusHandler(orch)))
 	http.HandleFunc("/experiments/backend/stop", wrap("stop_experiment", startRoles, handlers.ExperimentBackendStopHandler(orch)))
 	http.HandleFunc("/experiments/backend/metrics", wrap("read_metrics", metricsRoles, handlers.ExperimentBackendMetricsHandler(orch)))
 	http.HandleFunc("/experiments/backend/logs", wrap("read_logs", metricsRoles, handlers.ExperimentBackendLogsHandler(orch)))
 
 	http.HandleFunc("/experiments/android/start", wrap("start_experiment", startRoles, handlers.ExperimentAndroidStartHandler(orch)))
-	http.HandleFunc("/experiments/android/status", handlers.ExperimentAndroidStatusHandler(orch))
+	http.HandleFunc("/experiments/android/status", collectorGuard("read_status", handlers.ExperimentAndroidStatusHandler(orch)))
 	http.HandleFunc("/experiments/android/stop", wrap("stop_experiment", startRoles, handlers.ExperimentAndroidStopHandler(orch)))
 	http.HandleFunc("/experiments/android/metrics", wrap("read_metrics", metricsRoles, handlers.ExperimentAndroidMetricsHandler(orch)))
 	http.HandleFunc("/experiments/android/preview/mjpeg", wrap("preview_mjpeg", metricsRoles, preview.MJPEGPreviewHandler()))
@@ -126,10 +131,10 @@ func main() {
 	http.Handle("/metrics", promhttp.Handler())
 
 	http.HandleFunc("/experiments/frontend/start", wrap("start_experiment", startRoles, handlers.ExperimentFrontendStartHandler(orch)))
-	http.HandleFunc("/experiments/frontend/status", handlers.ExperimentFrontendStatusHandler(orch))
+	http.HandleFunc("/experiments/frontend/status", collectorGuard("read_status", handlers.ExperimentFrontendStatusHandler(orch)))
 	http.HandleFunc("/experiments/frontend/stop", wrap("stop_experiment", startRoles, handlers.ExperimentFrontendStopHandler(orch)))
 	http.HandleFunc("/experiments/frontend/metrics", wrap("read_metrics", metricsRoles, handlers.ExperimentFrontendMetricsHandler(orch)))
-	http.HandleFunc("/experiments/frontend/fault-command", handlers.ExperimentFrontendFaultCommandHandler(orch))
+	http.HandleFunc("/experiments/frontend/fault-command", collectorGuard("read_fault_command", handlers.ExperimentFrontendFaultCommandHandler(orch)))
 	http.HandleFunc("/metrics/system", wrap("read_metrics", metricsRoles, handlers.SystemMetricsHandler(orch)))
 	http.HandleFunc("/experiments", wrap("read_metrics", metricsRoles, handlers.ExperimentsListHandler(orch)))
 

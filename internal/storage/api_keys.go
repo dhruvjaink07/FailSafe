@@ -50,6 +50,10 @@ func normalizePart(value string) string {
 }
 
 func (p *Postgres) CreateAPIKey(environment, role, name, ownerID string) (string, error) {
+	return p.CreateAPIKeyWithExpiry(environment, role, name, ownerID, nil)
+}
+
+func (p *Postgres) CreateAPIKeyWithExpiry(environment, role, name, ownerID string, expiresAt *time.Time) (string, error) {
 	raw, hashHex := GenerateAPIKey(environment, role, name)
 	prefix := MaskAPIKey(raw)
 	keyID := uuid.New()
@@ -57,17 +61,17 @@ func (p *Postgres) CreateAPIKey(environment, role, name, ownerID string) (string
 
 	if strings.TrimSpace(ownerID) == "" {
 		_, err := p.Pool.Exec(context.Background(), `
-			INSERT INTO api_keys (id, key_hash, key_prefix, name, environment, role)
-			VALUES ($1, $2, $3, $4, $5, $6)
-		`, keyID, hashHex, prefix, cleanName, strings.TrimSpace(environment), strings.TrimSpace(role))
+			INSERT INTO api_keys (id, key_hash, key_prefix, name, environment, role, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`, keyID, hashHex, prefix, cleanName, strings.TrimSpace(environment), strings.TrimSpace(role), expiresAt)
 		if err != nil {
 			return "", err
 		}
 	} else {
 		_, err := p.Pool.Exec(context.Background(), `
-			INSERT INTO api_keys (id, key_hash, key_prefix, name, environment, role, owner_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`, keyID, hashHex, prefix, cleanName, strings.TrimSpace(environment), strings.TrimSpace(role), ownerID)
+			INSERT INTO api_keys (id, key_hash, key_prefix, name, environment, role, owner_id, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		`, keyID, hashHex, prefix, cleanName, strings.TrimSpace(environment), strings.TrimSpace(role), ownerID, expiresAt)
 		if err != nil {
 			return "", err
 		}
@@ -79,7 +83,7 @@ func (p *Postgres) CreateAPIKey(environment, role, name, ownerID string) (string
 func (p *Postgres) LookupAPIKeyByHash(hashHex string) (*models.APIKey, error) {
 	var apiKey models.APIKey
 	err := p.Pool.QueryRow(context.Background(), `
-		SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
+		SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, expires_at, revoked_at, created_at
 		FROM api_keys
 		WHERE key_hash = $1
 	`, strings.TrimSpace(hashHex)).Scan(
@@ -92,6 +96,8 @@ func (p *Postgres) LookupAPIKeyByHash(hashHex string) (*models.APIKey, error) {
 		&apiKey.OwnerID,
 		&apiKey.UsageCount,
 		&apiKey.LastUsedAt,
+		&apiKey.ExpiresAt,
+		&apiKey.RevokedAt,
 		&apiKey.CreatedAt,
 	)
 	if err != nil {
@@ -115,13 +121,13 @@ func (p *Postgres) ListAPIKeys(environment string) ([]models.APIKey, error) {
 	var err error
 	if strings.TrimSpace(environment) == "" {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
-			FROM api_keys ORDER BY created_at DESC
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, expires_at, revoked_at, created_at
+			FROM api_keys WHERE revoked_at IS NULL ORDER BY created_at DESC
 		`)
 	} else {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
-			FROM api_keys WHERE environment = $1 ORDER BY created_at DESC
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, expires_at, revoked_at, created_at
+			FROM api_keys WHERE environment = $1 AND revoked_at IS NULL ORDER BY created_at DESC
 		`, strings.TrimSpace(environment))
 	}
 	if err != nil {
@@ -135,13 +141,13 @@ func (p *Postgres) ListAPIKeysByOwner(ownerID, environment string) ([]models.API
 	var err error
 	if strings.TrimSpace(environment) == "" {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
-			FROM api_keys WHERE owner_id = $1::uuid ORDER BY created_at DESC
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, expires_at, revoked_at, created_at
+			FROM api_keys WHERE owner_id = $1::uuid AND revoked_at IS NULL ORDER BY created_at DESC
 		`, strings.TrimSpace(ownerID))
 	} else {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
-			FROM api_keys WHERE owner_id = $1::uuid AND environment = $2 ORDER BY created_at DESC
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, expires_at, revoked_at, created_at
+			FROM api_keys WHERE owner_id = $1::uuid AND environment = $2 AND revoked_at IS NULL ORDER BY created_at DESC
 		`, strings.TrimSpace(ownerID), strings.TrimSpace(environment))
 	}
 	if err != nil {
@@ -155,7 +161,7 @@ func scanAPIKeys(rows pgx.Rows) ([]models.APIKey, error) {
 	result := make([]models.APIKey, 0)
 	for rows.Next() {
 		var k models.APIKey
-		if err := rows.Scan(&k.ID, &k.KeyHash, &k.KeyPrefix, &k.Name, &k.Environment, &k.Role, &k.OwnerID, &k.UsageCount, &k.LastUsedAt, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.KeyHash, &k.KeyPrefix, &k.Name, &k.Environment, &k.Role, &k.OwnerID, &k.UsageCount, &k.LastUsedAt, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, k)
@@ -322,22 +328,22 @@ func (p *Postgres) IsAPIKeyOwnedBy(id, ownerID string) (bool, error) {
 	return exists, err
 }
 
-// RevokeAPIKey deletes an API key by id
+// RevokeAPIKey soft-revokes an API key so linked experiments remain owned by the user.
 func (p *Postgres) RevokeAPIKey(id string) error {
-	_, err := p.Pool.Exec(context.Background(), `DELETE FROM api_keys WHERE id = $1`, id)
+	_, err := p.Pool.Exec(context.Background(), `UPDATE api_keys SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL`, id)
 	return err
 }
 
-// RotateAPIKey generates a new raw key and replaces the stored hash and masked prefix for the given id
+// RotateAPIKey generates a new raw key and replaces the stored hash and masked prefix for an active key.
 func (p *Postgres) RotateAPIKey(id string) (string, error) {
 	var env, role, name string
-	err := p.Pool.QueryRow(context.Background(), `SELECT environment, role, COALESCE(name, '') FROM api_keys WHERE id = $1`, id).Scan(&env, &role, &name)
+	err := p.Pool.QueryRow(context.Background(), `SELECT environment, role, COALESCE(name, '') FROM api_keys WHERE id = $1 AND revoked_at IS NULL`, id).Scan(&env, &role, &name)
 	if err != nil {
 		return "", err
 	}
 	raw, hashHex := GenerateAPIKey(env, role, name)
 	prefix := MaskAPIKey(raw)
-	_, err = p.Pool.Exec(context.Background(), `UPDATE api_keys SET key_hash = $1, key_prefix = $2 WHERE id = $3`, hashHex, prefix, id)
+	_, err = p.Pool.Exec(context.Background(), `UPDATE api_keys SET key_hash = $1, key_prefix = $2 WHERE id = $3 AND revoked_at IS NULL`, hashHex, prefix, id)
 	if err != nil {
 		return "", err
 	}
