@@ -516,26 +516,59 @@ func computeFrontendScore(metrics []models.FrontendMetrics) map[string]interface
 		}
 	}
 
-	var totalLCP, totalCLS, totalINP float64
+	var totalLCP, totalCLS, totalINP, totalAPIDuration float64
+	var totalLongTasks, totalErrors, totalRejections, totalAPICalls, failedAPICalls int
+	pagesSet := make(map[string]struct{})
+	phasesSet := make(map[string]struct{})
 
 	count := float64(len(metrics))
 	for _, m := range metrics {
 		totalLCP += m.Metrics.LCP
 		totalCLS += m.Metrics.CLS
 		totalINP += m.Metrics.INP
+		totalLongTasks += m.Metrics.LongTasks
+		totalErrors += m.Metrics.Errors
+		totalRejections += m.Metrics.UnhandledRejections
+		if strings.TrimSpace(m.Page) != "" {
+			pagesSet[m.Page] = struct{}{}
+		}
+		if strings.TrimSpace(m.Phase) != "" {
+			phasesSet[m.Phase] = struct{}{}
+		}
+		for _, call := range m.APICalls {
+			totalAPICalls++
+			totalAPIDuration += call.Duration
+			if call.Status == 0 || call.Status >= 400 {
+				failedAPICalls++
+			}
+		}
 	}
 
 	avgLCP := totalLCP / count
 	avgCLS := totalCLS / count
 	avgINP := totalINP / count
+	apiErrorRate := 0.0
+	avgAPIDuration := 0.0
+	if totalAPICalls > 0 {
+		apiErrorRate = (float64(failedAPICalls) / float64(totalAPICalls)) * 100
+		avgAPIDuration = totalAPIDuration / float64(totalAPICalls)
+	}
 
-	// --- Normalize (basic thresholds) ---
+	// --- Normalize Core Web Vitals ---
 	lcpScore := clamp(100-(avgLCP/40), 0, 100)
 	clsScore := clamp(100-(avgCLS*200), 0, 100)
 	inpScore := clamp(100-(avgINP/5), 0, 100)
+	vitalsScore := lcpScore*0.4 + clsScore*0.3 + inpScore*0.3
 
-	// --- Weighted score ---
-	finalScore := (lcpScore*0.4 + clsScore*0.3 + inpScore*0.3)
+	// --- Penalties for JS errors, long tasks, and failed/slow API calls ---
+	errorPenalty := clamp(float64(totalErrors+totalRejections)*6, 0, 40)
+	longTaskPenalty := clamp(float64(totalLongTasks)*2, 0, 20)
+	apiPenalty := clamp(apiErrorRate*0.5, 0, 35)
+	if avgAPIDuration > 1000 {
+		apiPenalty = clamp(apiPenalty+(avgAPIDuration-1000)/200, 0, 40)
+	}
+
+	finalScore := clamp(vitalsScore-errorPenalty-longTaskPenalty-apiPenalty, 0, 100)
 
 	status := "stable"
 	if finalScore < 40 {
@@ -544,13 +577,35 @@ func computeFrontendScore(metrics []models.FrontendMetrics) map[string]interface
 		status = "degraded"
 	}
 
+	pages := make([]string, 0, len(pagesSet))
+	for p := range pagesSet {
+		pages = append(pages, p)
+	}
+	sort.Strings(pages)
+
+	phases := make([]string, 0, len(phasesSet))
+	for p := range phasesSet {
+		phases = append(phases, p)
+	}
+	sort.Strings(phases)
+
 	return map[string]interface{}{
 		"score":  finalScore,
 		"status": status,
 		"breakdown": map[string]interface{}{
-			"lcp": avgLCP,
-			"cls": avgCLS,
-			"inp": avgINP,
+			"lcp":                    avgLCP,
+			"cls":                    avgCLS,
+			"inp":                    avgINP,
+			"long_tasks":             totalLongTasks,
+			"errors":                 totalErrors,
+			"unhandled_rejections":   totalRejections,
+			"api_calls_total":        totalAPICalls,
+			"api_calls_failed":       failedAPICalls,
+			"api_error_rate_percent": apiErrorRate,
+			"avg_api_duration_ms":    avgAPIDuration,
+			"pages_tested":           pages,
+			"phases_covered":         phases,
+			"samples_count":          len(metrics),
 		},
 	}
 }

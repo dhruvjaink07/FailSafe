@@ -34,12 +34,16 @@ func (o *Orchestrator) startFrontendRunner(id string, exp *models.Experiment) {
 		nodeBin = "node.exe"
 	}
 
-	scriptPath := filepath.Join("internal", "frontend", "automation", "playwright", "runner.js")
+	scriptPath := resolveFrontendRunnerPath()
 	cmd := exec.Command(nodeBin, scriptPath)
 
 	metricsEndpoint := strings.TrimSpace(exp.FrontendRun.MetricsEndpoint)
 	if metricsEndpoint == "" {
 		metricsEndpoint = "http://localhost:8000/frontend/metrics"
+	}
+	controllerURL := strings.TrimSpace(os.Getenv("FAILSAFE_CONTROLLER_URL"))
+	if controllerURL == "" {
+		controllerURL = "http://localhost:8000"
 	}
 
 	env := os.Environ()
@@ -50,6 +54,7 @@ func (o *Orchestrator) startFrontendRunner(id string, exp *models.Experiment) {
 	env = append(env, "EXPERIMENT_ID="+id)
 	env = append(env, "BASE_URL="+baseURL)
 	env = append(env, "FAILSAFE_FRONTEND_ENDPOINT="+metricsEndpoint)
+	env = append(env, "FAILSAFE_CONTROLLER_URL="+controllerURL)
 	env = append(env, "PW_HEADLESS="+headless)
 	if len(exp.FrontendRun.TargetURLs) > 0 {
 		env = append(env, "FAILSAFE_TARGET_URLS="+strings.Join(exp.FrontendRun.TargetURLs, ","))
@@ -118,4 +123,27 @@ func (o *Orchestrator) requireFrontendRunConfig(targetType string, frontendRun *
 		return fmt.Errorf("frontend_run.base_url is required for target_type=frontend")
 	}
 	return nil
+}
+
+func resolveFrontendRunnerPath() string {
+	rel := filepath.Join("internal", "frontend", "automation", "playwright", "runner.js")
+	if _, err := os.Stat(rel); err == nil {
+		return rel
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return rel
+	}
+	for i := 0; i < 4; i++ {
+		candidate := filepath.Join(dir, rel)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return rel
 }

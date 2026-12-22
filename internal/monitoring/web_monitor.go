@@ -28,7 +28,7 @@ func NewWebMonitor(cb EventCallback) *WebMonitor {
 	return &WebMonitor{
 		callback:   cb,
 		stop:       make(chan struct{}),
-		staleAfter: 6 * time.Second,
+		staleAfter: 10 * time.Second,
 		tickerStep: 2 * time.Second,
 	}
 }

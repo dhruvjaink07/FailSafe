@@ -1,0 +1,22 @@
+{
+  "name": "packet_loss",
+  "description": "High packet loss / request abort scenario (35% failures)",
+  "pages": [
+    {
+      "path": "/",
+      "actions": ["wait:1000", "scroll:mid", "interact:auto", "wait:1500"]
+    }
+  ],
+  "phases": {
+    "baselineMs": 6000,
+    "injectingMs": 15000,
+    "recoveryMs": 8000
+  },
+  "chaos": {
+    "enabled": true,
+    "networkDelayMs": 150,
+    "failureRate": 0.35,
+    "cpuSlowdownRate": 1,
+    "targetUrls": []
+  }
+}

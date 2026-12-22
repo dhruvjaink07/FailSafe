@@ -13,6 +13,8 @@
 
   var sender = senderFactory({
     endpoint: globalObj.__FAILSAFE_ENDPOINT__ || "http://localhost:8000/frontend/metrics",
+    batchSize: 5,
+    flushIntervalMs: 2000,
   });
 
   function getExperimentId() {
@@ -23,107 +25,98 @@
     return globalObj.__FAILSAFE_PHASE__ || "baseline";
   }
 
-  function resetState() {
-    return {
-      page: location.pathname || "/",
-      lcp: 0,
-      cls: 0,
-      inp: 0,
-      longTasks: 0,
-      errors: 0,
-      unhandledRejections: 0,
-      apiCalls: [],
-      clsSessionValue: 0,
-      clsLastTimestamp: 0,
-      lcpFinal: false,
-    };
+  // Single mutable object so bootstrap listeners never hold a stale reference on SPA nav.
+  var state = {
+    page: location.pathname || "/",
+    lcp: 0,
+    cls: 0,
+    inp: 0,
+    longTasks: 0,
+    errors: 0,
+    unhandledRejections: 0,
+    apiCalls: [],
+    clsSessionValue: 0,
+    clsLastTimestamp: 0,
+    lcpFinal: false,
+  };
+
+  function resetPageState() {
+    state.page = location.pathname || "/";
+    state.lcp = 0;
+    state.cls = 0;
+    state.inp = 0;
+    state.longTasks = 0;
+    state.errors = 0;
+    state.unhandledRejections = 0;
+    state.apiCalls = [];
+    state.clsSessionValue = 0;
+    state.clsLastTimestamp = 0;
+    state.lcpFinal = false;
   }
 
-  var state = resetState();
-
+  var bootstrapped = false;
   if (typeof globalObj.__FAILSAFE_BOOTSTRAP_RUNTIME__ === "function") {
     globalObj.__FAILSAFE_BOOTSTRAP_RUNTIME__(state);
+    bootstrapped = true;
   }
 
-  var perfObserver = new PerformanceObserver(function (list) {
-    list.getEntries().forEach(function (entry) {
-      if (entry.entryType === "largest-contentful-paint" && !state.lcpFinal) {
-        state.lcp = entry.startTime;
-      }
-
-      if (entry.entryType === "layout-shift" && !entry.hadRecentInput) {
-        var now = entry.startTime;
-        if (now - state.clsLastTimestamp > 1000 || state.clsSessionValue > 5) {
-          state.clsSessionValue = 0;
-        }
-        state.clsSessionValue += entry.value;
-        state.clsLastTimestamp = now;
-        state.cls = Math.max(state.cls, state.clsSessionValue);
-      }
-
-      if (entry.entryType === "longtask") {
-        state.longTasks += 1;
-      }
-    });
-  });
-
-  perfObserver.observe({
-    entryTypes: ["largest-contentful-paint", "layout-shift", "longtask"],
-  });
-
-  try {
-    var inpObserver = new PerformanceObserver(function (list) {
-      list.getEntries().forEach(function (entry) {
-        if (entry.duration > state.inp) {
-          state.inp = entry.duration;
-        }
+  // Only install inline observers when bootstrap.js was not loaded (prevents 2x double-counting).
+  if (!bootstrapped) {
+    try {
+      var perfObserver = new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (entry) {
+          if (entry.entryType === "largest-contentful-paint" && !state.lcpFinal) {
+            state.lcp = entry.startTime;
+          }
+          if (entry.entryType === "layout-shift" && !entry.hadRecentInput) {
+            var now = entry.startTime;
+            if (now - state.clsLastTimestamp > 1000 || state.clsSessionValue > 5) {
+              state.clsSessionValue = 0;
+            }
+            state.clsSessionValue += entry.value;
+            state.clsLastTimestamp = now;
+            state.cls = Math.max(state.cls, state.clsSessionValue);
+          }
+          if (entry.entryType === "longtask") {
+            state.longTasks += 1;
+          }
+        });
       });
+      perfObserver.observe({
+        entryTypes: ["largest-contentful-paint", "layout-shift", "longtask"],
+      });
+    } catch (_) {}
+
+    try {
+      var inpObserver = new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (entry) {
+          if (entry.duration > state.inp) {
+            state.inp = entry.duration;
+          }
+        });
+      });
+      inpObserver.observe({ type: "event", buffered: true, durationThreshold: 40 });
+    } catch (_) {}
+
+    globalObj.addEventListener("error", function () {
+      state.errors += 1;
     });
 
-    inpObserver.observe({
-      type: "event",
-      buffered: true,
-      durationThreshold: 40,
+    globalObj.addEventListener("unhandledrejection", function () {
+      state.unhandledRejections += 1;
     });
-  } catch (_) {
-    // Unsupported on some pages.
   }
+
+  // Allow Playwright runner to report pageerror events (including early/cross-origin failures).
+  globalObj.__FAILSAFE_RECORD_ERROR__ = function () {
+    state.errors += 1;
+  };
 
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden") {
       state.lcpFinal = true;
     }
   });
-
-  globalObj.addEventListener("error", function () {
-    state.errors += 1;
-  });
-
-  globalObj.addEventListener("unhandledrejection", function () {
-    state.unhandledRejections += 1;
-  });
-
-  var originalFetch = globalObj.fetch;
-  globalObj.fetch = async function failsafeFetch() {
-    var args = Array.prototype.slice.call(arguments);
-    var started = performance.now();
-    try {
-      var res = await originalFetch.apply(globalObj, args);
-      state.apiCalls.push({
-        url: String(args[0] || ""),
-        duration: performance.now() - started,
-        status: res.status,
-      });
-      return res;
-    } catch (err) {
-      state.apiCalls.push({
-        url: String(args[0] || ""),
-        duration: performance.now() - started,
-        status: 0,
-      });
-      throw err;
-    }
-  };
 
   function buildPayload() {
     return {
@@ -138,7 +131,7 @@
         errors: state.errors,
         unhandled_rejections: state.unhandledRejections,
       },
-      api_calls: state.apiCalls,
+      api_calls: state.apiCalls.slice(),
       timestamp: Date.now(),
     };
   }
@@ -153,23 +146,23 @@
 
   var originalPushState = history.pushState;
   history.pushState = function failsafePushState() {
-    var args = Array.prototype.slice.call(arguments);
-    originalPushState.apply(history, args);
     flush();
-    state = resetState();
+    var res = originalPushState.apply(history, arguments);
+    resetPageState();
+    return res;
   };
 
   var originalReplaceState = history.replaceState;
   history.replaceState = function failsafeReplaceState() {
-    var args = Array.prototype.slice.call(arguments);
-    originalReplaceState.apply(history, args);
     flush();
-    state = resetState();
+    var res = originalReplaceState.apply(history, arguments);
+    resetPageState();
+    return res;
   };
 
   globalObj.addEventListener("popstate", function () {
     flush();
-    state = resetState();
+    resetPageState();
   });
 
   globalObj.__FAILSAFE_FLUSH__ = function failsafeForceFlush() {
@@ -177,7 +170,5 @@
     return sender.flush();
   };
 
-  setInterval(function () {
-    flush();
-  }, 5000);
+  setInterval(flush, 2000);
 })(window);

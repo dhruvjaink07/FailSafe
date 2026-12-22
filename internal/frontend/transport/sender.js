@@ -13,9 +13,10 @@
     var cfg = Object.assign(
       {
         endpoint: "http://localhost:8000/frontend/metrics",
-        batchSize: 10,
-        flushIntervalMs: 5000,
+        batchSize: 5,
+        flushIntervalMs: 2000,
         retryLimit: 3,
+        maxQueueSize: 200,
       },
       options || {}
     );
@@ -23,9 +24,13 @@
     var state = {
       queue: [],
       flushing: false,
+      timer: null,
     };
 
     function enqueue(payload) {
+      if (state.queue.length >= cfg.maxQueueSize) {
+        state.queue.shift();
+      }
       state.queue.push({ payload: payload, retries: 0 });
       if (state.queue.length >= cfg.batchSize) {
         void flush();
@@ -72,21 +77,28 @@
         if (item.retries >= cfg.retryLimit) {
           return;
         }
-
         item.retries += 1;
         setTimeout(function () {
-          state.queue.push(item);
+          if (state.queue.length < cfg.maxQueueSize) {
+            state.queue.push(item);
+          }
         }, 500 * item.retries);
       });
     }
 
-    setInterval(function () {
+    state.timer = setInterval(function () {
       void flush();
     }, cfg.flushIntervalMs);
 
     return {
       enqueue: enqueue,
       flush: flush,
+      destroy: function () {
+        if (state.timer) {
+          clearInterval(state.timer);
+          state.timer = null;
+        }
+      },
     };
   }
 

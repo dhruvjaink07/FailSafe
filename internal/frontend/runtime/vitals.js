@@ -7,21 +7,25 @@
 		}
 
 		try {
-			// Track LCP (Largest Contentful Paint) and CLS (Cumulative Layout Shift)
+			// Track LCP (Largest Contentful Paint)
 			var lcpObserver = new PerformanceObserver(function (list) {
 				var entries = list.getEntries();
-				if (entries.length > 0) {
-					var lcp = entries[entries.length - 1].renderTime || entries[entries.length - 1].loadTime || 0;
+				if (entries.length > 0 && !state.lcpFinal) {
+					var last = entries[entries.length - 1];
+					var lcp = last.renderTime || last.loadTime || last.startTime || 0;
 					state.lcp = Math.max(state.lcp || 0, lcp);
 				}
 			});
 			lcpObserver.observe({ type: "largest-contentful-paint", buffered: true });
+		} catch (_) {}
 
+		try {
+			// Track CLS (Cumulative Layout Shift) with session windowing
 			var clsObserver = new PerformanceObserver(function (list) {
 				list.getEntries().forEach(function (entry) {
 					if (!entry.hadRecentInput) {
 						var now = entry.startTime || 0;
-						if (!state.clsLastTimestamp || now - state.clsLastTimestamp > 1000) {
+						if (!state.clsLastTimestamp || now - state.clsLastTimestamp > 1000 || state.clsSessionValue > 5) {
 							state.clsSessionValue = 0;
 						}
 						state.clsSessionValue = (state.clsSessionValue || 0) + (entry.value || 0);
@@ -31,24 +35,28 @@
 				});
 			});
 			clsObserver.observe({ type: "layout-shift", buffered: true });
+		} catch (_) {}
 
-			// Track INP (Interaction to Next Paint)
-			if (globalObj.PerformanceObserver && globalObj.PerformanceObserver.supportedEntryTypes && globalObj.PerformanceObserver.supportedEntryTypes.includes("interaction")) {
-				var inpObserver = new PerformanceObserver(function (list) {
-					var entries = list.getEntries();
-					var maxDuration = 0;
-					for (var i = 0; i < entries.length; i++) {
-						maxDuration = Math.max(maxDuration, entries[i].duration || 0);
+		try {
+			// Track INP via standard "event" entry type (durationThreshold: 40ms)
+			var inpObserver = new PerformanceObserver(function (list) {
+				list.getEntries().forEach(function (entry) {
+					if (entry.duration > (state.inp || 0)) {
+						state.inp = entry.duration;
 					}
-					state.inp = Math.max(state.inp || 0, maxDuration);
 				});
-				inpObserver.observe({ type: "interaction", buffered: true });
-			}
-		} catch (_) {
-			// Optional tracker; browser may not support PerformanceObserver.
-		}
+			});
+			inpObserver.observe({ type: "event", buffered: true, durationThreshold: 40 });
+		} catch (_) {}
+
+		try {
+			// Track Long Tasks (>50ms main thread blocks)
+			var ltObserver = new PerformanceObserver(function (list) {
+				state.longTasks = (state.longTasks || 0) + list.getEntries().length;
+			});
+			ltObserver.observe({ type: "longtask", buffered: true });
+		} catch (_) {}
 	}
 
 	globalObj.__FAILSAFE_INSTALL_VITALS__ = installVitalsTracker;
 })(window);
-

@@ -22,6 +22,6 @@
     "failureRate": 1.0,
     "offline": true,
     "cpuSlowdownRate": 1,
-    "targetUrls": [""]
+    "targetUrls": []
   }
 }

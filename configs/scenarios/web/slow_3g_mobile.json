@@ -1,0 +1,22 @@
+{
+  "name": "slow_3g_mobile",
+  "description": "Severe latency (1500ms) combined with 4x CPU throttling",
+  "pages": [
+    {
+      "path": "/",
+      "actions": ["wait:1500", "scroll:mid", "scroll:bottom", "interact:auto", "wait:2000"]
+    }
+  ],
+  "phases": {
+    "baselineMs": 6000,
+    "injectingMs": 18000,
+    "recoveryMs": 8000
+  },
+  "chaos": {
+    "enabled": true,
+    "networkDelayMs": 1500,
+    "failureRate": 0.1,
+    "cpuSlowdownRate": 4,
+    "targetUrls": []
+  }
+}

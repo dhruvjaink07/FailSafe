@@ -1,0 +1,22 @@
+{
+  "name": "api_flaky_recovery",
+  "description": "Intermittent API errors (25% abort + 400ms delay) with extended recovery verification",
+  "pages": [
+    {
+      "path": "/",
+      "actions": ["wait:1000", "interact:auto", "scroll:bottom", "wait:1000"]
+    }
+  ],
+  "phases": {
+    "baselineMs": 6000,
+    "injectingMs": 15000,
+    "recoveryMs": 12000
+  },
+  "chaos": {
+    "enabled": true,
+    "networkDelayMs": 400,
+    "failureRate": 0.25,
+    "cpuSlowdownRate": 1,
+    "targetUrls": []
+  }
+}

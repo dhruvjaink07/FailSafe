@@ -21,6 +21,6 @@
     "networkDelayMs": 0,
     "failureRate": 0,
     "cpuSlowdownRate": 4,
-    "targetUrls": [""]
+    "targetUrls": []
   }
 }
