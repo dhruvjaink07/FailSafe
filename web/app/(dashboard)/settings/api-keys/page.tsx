@@ -55,7 +55,18 @@ type ServerApiKey = {
   key_prefix: string
   environment: Env
   role: Role
+  usage_count: number
+  last_used_at: string | null
   createdAt: string
+}
+
+function formatRelative(value: string | null): string {
+  if (!value) return "Never used"
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000))
+  if (diffSec < 60) return "Just now"
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`
+  return `${Math.floor(diffSec / 86400)}d ago`
 }
 
 const ROLE_STYLES: Record<Role, string> = {
@@ -76,6 +87,7 @@ export default function ApiKeysPage() {
   const [needsAuth, setNeedsAuth] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [envFilter, setEnvFilter] = useState<"all" | Env>("all")
+  const [roleFilter, setRoleFilter] = useState<"all" | Role>("all")
 
   const [createOpen, setCreateOpen] = useState(false)
   const [newName, setNewName] = useState("")
@@ -201,12 +213,43 @@ export default function ApiKeysPage() {
   const jsSnippet = `const res = await fetch("http://localhost:8000/experiments/history", {\n  headers: { "x-api-key": process.env.FAILSAFE_API_KEY },\n})`
   const pySnippet = `import os, requests\nres = requests.get("http://localhost:8000/experiments/history", headers={"x-api-key": os.environ["FAILSAFE_API_KEY"]})`
 
+  const totalRequests = apiKeys.reduce((sum, k) => sum + (k.usage_count || 0), 0)
+  const roleCounts = apiKeys.reduce(
+    (acc, k) => {
+      acc[k.role] = (acc[k.role] || 0) + 1
+      return acc
+    },
+    { viewer: 0, engineer: 0, admin: 0 } as Record<Role, number>,
+  )
+  const visibleKeys = roleFilter === "all" ? apiKeys : apiKeys.filter((k) => k.role === roleFilter)
+
   return (
     <div className="flex min-h-screen flex-col">
       <Topbar title="API Keys" description="Create, rotate, and revoke scoped access keys stored securely in Postgres" />
 
       <div className="flex-1 p-6">
         <div className="mx-auto max-w-4xl space-y-6">
+          {!needsAuth && apiKeys.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-2xl border border-border/70 bg-card p-4">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Keys</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{apiKeys.length}</p>
+              </div>
+              <div className="rounded-2xl border border-border/70 bg-card p-4">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Requests</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{totalRequests.toLocaleString()}</p>
+              </div>
+              <div className="rounded-2xl border border-border/70 bg-card p-4">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Engineer / Admin</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{roleCounts.engineer} / {roleCounts.admin}</p>
+              </div>
+              <div className="rounded-2xl border border-border/70 bg-card p-4">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Viewer Keys</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{roleCounts.viewer}</p>
+              </div>
+            </div>
+          )}
+
           <Card className="border-border/80">
             <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -214,6 +257,20 @@ export default function ApiKeysPage() {
                 <CardDescription>Keys are SHA-256 hashed server-side; raw secrets are shown once only.</CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                  {(["all", "viewer", "engineer", "admin"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRoleFilter(r)}
+                      className={`rounded-md px-2 py-1 font-medium capitalize transition-colors ${
+                        roleFilter === r ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
                   {(["all", "dev", "prod"] as const).map((env) => (
                     <button
@@ -315,15 +372,15 @@ export default function ApiKeysPage() {
                     <div key={i} className="h-18 animate-pulse rounded-xl border border-border/60 bg-muted/40" />
                   ))}
                 </div>
-              ) : apiKeys.length === 0 ? (
+              ) : visibleKeys.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                   <Key className="h-10 w-10 text-muted-foreground/40" />
-                  <p className="font-medium text-muted-foreground">No API keys yet</p>
-                  <p className="text-xs text-muted-foreground">Create your first key to start calling the FailSafe API.</p>
+                  <p className="font-medium text-muted-foreground">No API keys match this filter</p>
+                  <p className="text-xs text-muted-foreground">Adjust the role/environment filters or create a new key.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {apiKeys.map((apiKey) => {
+                  {visibleKeys.map((apiKey) => {
                     const RoleIcon = ROLE_ICON[apiKey.role] || Eye
                     const busy = busyId === apiKey.id
                     return (
@@ -347,7 +404,11 @@ export default function ApiKeysPage() {
                               </Badge>
                             </div>
                             <p className="mt-1 font-mono text-xs text-muted-foreground">{apiKey.key_prefix}</p>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">Created {formatDate(apiKey.createdAt)}</p>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              Created {formatDate(apiKey.createdAt)} ·{" "}
+                              <span className="font-mono text-foreground/80">{(apiKey.usage_count || 0).toLocaleString()}</span> requests ·{" "}
+                              {formatRelative(apiKey.last_used_at)}
+                            </p>
                           </div>
                         </div>
 

@@ -22,3 +22,24 @@ func (o *Orchestrator) GetExperimentHistoryDetail(apiKeyID string, experimentID 
 	}
 	return o.db.GetExperimentHistoryDetailByAPIKey(apiKeyID, experimentID)
 }
+
+func (o *Orchestrator) CreateExperimentShareLink(apiKeyID string, experimentID string) (string, error) {
+	if o.db == nil {
+		return "", errors.New("storage not configured")
+	}
+	return o.db.CreateExperimentShareLink(experimentID, apiKeyID)
+}
+
+func (o *Orchestrator) RevokeExperimentShareLink(apiKeyID string, experimentID string) error {
+	if o.db == nil {
+		return errors.New("storage not configured")
+	}
+	return o.db.RevokeExperimentShareLink(experimentID, apiKeyID)
+}
+
+func (o *Orchestrator) GetSharedExperiment(shareToken string) (map[string]interface{}, error) {
+	if o.db == nil {
+		return nil, errors.New("storage not configured")
+	}
+	return o.db.GetSharedExperiment(shareToken)
+}

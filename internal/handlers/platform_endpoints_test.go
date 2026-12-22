@@ -201,6 +201,18 @@ func (f *fakeExperimentService) GetExperimentHistoryDetail(apiKeyID string, expe
 	return map[string]interface{}{}, nil
 }
 
+func (f *fakeExperimentService) CreateExperimentShareLink(apiKeyID string, experimentID string) (string, error) {
+	return "fake_share_token_1234567890123456789012", nil
+}
+
+func (f *fakeExperimentService) RevokeExperimentShareLink(apiKeyID string, experimentID string) error {
+	return nil
+}
+
+func (f *fakeExperimentService) GetSharedExperiment(shareToken string) (map[string]interface{}, error) {
+	return nil, nil
+}
+
 func (f *fakeExperimentService) GetBackendLogs(apiKeyID string, experimentID string, tail int) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

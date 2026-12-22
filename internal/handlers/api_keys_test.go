@@ -117,6 +117,71 @@ func TestSelfServeAPIKeyOwnership(t *testing.T) {
 	if revokeBobRes.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 revoking another user's key, got %d", revokeBobRes.Code)
 	}
+
+	// Viewer cannot mint engineer key, can mint viewer key
+	viewerCtx := models.APIContext{UserID: "carol", Role: "viewer"}
+	viewerEscReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"engineer","name":"nope"}`))
+	viewerEscReq = viewerEscReq.WithContext(context.WithValue(viewerEscReq.Context(), apiContextKey, viewerCtx))
+	viewerEscRes := httptest.NewRecorder()
+	createHandler(viewerEscRes, viewerEscReq)
+	if viewerEscRes.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for viewer minting engineer key, got %d", viewerEscRes.Code)
+	}
+
+	viewerOkReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"viewer","name":"readonly"}`))
+	viewerOkReq = viewerOkReq.WithContext(context.WithValue(viewerOkReq.Context(), apiContextKey, viewerCtx))
+	viewerOkRes := httptest.NewRecorder()
+	createHandler(viewerOkRes, viewerOkReq)
+	if viewerOkRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 for viewer minting viewer key, got %d", viewerOkRes.Code)
+	}
+}
+
+type fakeAPIKeyUsageStore struct {
+	*fakeAPIKeyStore
+	usedCh chan string
+}
+
+func (f *fakeAPIKeyUsageStore) RecordAPIKeyUsage(id string) error {
+	f.usedCh <- id
+	return nil
+}
+
+func TestRequireAPIKeyRecordsUsage(t *testing.T) {
+	raw := "fs_usage_test"
+	hash := sha256.Sum256([]byte(raw))
+	store := &fakeAPIKeyUsageStore{
+		fakeAPIKeyStore: &fakeAPIKeyStore{keys: map[string]*models.APIKey{
+			hex.EncodeToString(hash[:]): {
+				ID:          "usage-key-id",
+				KeyHash:     hex.EncodeToString(hash[:]),
+				Environment: "dev",
+				Role:        "engineer",
+				CreatedAt:   time.Now(),
+			},
+		}},
+		usedCh: make(chan string, 1),
+	}
+
+	protected := RequireAPIKey(store, []string{"engineer"}, "test_action", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set("x-api-key", raw)
+	res := httptest.NewRecorder()
+	protected(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", res.Code)
+	}
+
+	select {
+	case got := <-store.usedCh:
+		if got != "usage-key-id" {
+			t.Fatalf("expected usage-key-id, got %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RecordAPIKeyUsage")
+	}
 }
 
 func (f *fakeAPIKeyStore) RevokeAPIKey(id string) error           { return nil }

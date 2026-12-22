@@ -132,9 +132,11 @@ func main() {
 	http.HandleFunc("/metrics/system", wrap("read_metrics", metricsRoles, handlers.SystemMetricsHandler(orch)))
 	http.HandleFunc("/experiments", wrap("read_metrics", metricsRoles, handlers.ExperimentsListHandler(orch)))
 
-	http.HandleFunc("/experiments/history", wrap("read_metrics_history", metricsRoles, handlers.ExperimentHistoryHandler(orch)))
-	http.HandleFunc("/experiments/history/count", wrap("read_metrics_history", metricsRoles, handlers.ExperimentHistoryCountHandler(orch)))
-	http.HandleFunc("/experiments/history/detail", wrap("read_metrics_history", metricsRoles, handlers.ExperimentHistoryDetailHandler(orch)))
+	http.HandleFunc("/experiments/history", wrapUserOrKey("read_metrics_history", metricsRoles, handlers.ExperimentHistoryHandler(orch)))
+	http.HandleFunc("/experiments/history/count", wrapUserOrKey("read_metrics_history", metricsRoles, handlers.ExperimentHistoryCountHandler(orch)))
+	http.HandleFunc("/experiments/history/detail", wrapUserOrKey("read_metrics_history", metricsRoles, handlers.ExperimentHistoryDetailHandler(orch)))
+	http.HandleFunc("/experiments/history/share", wrapUserOrKey("share_experiment", startRoles, handlers.ExperimentHistoryShareHandler(orch)))
+	http.HandleFunc("/experiments/shared", handlers.SharedExperimentHandler(orch))
 
 	srv := &http.Server{
 		Addr:              "127.0.0.1:8000",

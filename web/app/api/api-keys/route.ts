@@ -46,6 +46,8 @@ export async function GET(request: NextRequest) {
         key_prefix: String(k.key_prefix || "fs_****"),
         environment: String(k.environment || BACKEND_ENVIRONMENT),
         role: String(k.role || "viewer"),
+        usage_count: Number(k.usage_count || 0),
+        last_used_at: typeof k.last_used_at === "string" ? k.last_used_at : null,
         createdAt: String(k.created_at || new Date().toISOString()),
       })),
     )

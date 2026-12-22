@@ -6,6 +6,15 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   Empty,
@@ -29,7 +38,21 @@ import useSWR from "swr"
 import { useAppStore } from "@/lib/store"
 import { parseError } from "@/lib/errors/error-handler"
 import type { ExperimentHistoryItem } from "@/lib/api"
-import { ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, FlaskConical, History, ListChecks } from "lucide-react"
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FlaskConical,
+  History,
+  ListChecks,
+  RefreshCw,
+  Share2,
+  Trash2,
+} from "lucide-react"
 
 const DEFAULT_LIMIT = 10
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100]
@@ -129,6 +152,78 @@ function HistoryPageContent() {
   const [platformFilter, setPlatformFilter] = useState<string>(() => historyState?.platform ?? "all")
   const [stateFilter, setStateFilter] = useState<string>(() => historyState?.phase ?? "all")
   const [faultTypeFilter, setFaultTypeFilter] = useState<string>(() => historyState?.faultType ?? "all")
+  const [shareOpen, setShareOpen] = useState(false)
+  const [shareExperiment, setShareExperiment] = useState<ExperimentHistoryItem["experiment"] | null>(null)
+  const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const [shareLoading, setShareLoading] = useState(false)
+  const [shareError, setShareError] = useState<string | null>(null)
+  const [shareCopied, setShareCopied] = useState(false)
+  const [shareRevoked, setShareRevoked] = useState(false)
+
+  async function openShareDialog(exp: ExperimentHistoryItem["experiment"]) {
+    setShareExperiment(exp)
+    setShareUrl(null)
+    setShareError(null)
+    setShareCopied(false)
+    setShareRevoked(false)
+    setShareOpen(true)
+    setShareLoading(true)
+    try {
+      const res = await fetch(`/api/experiments/history/share?id=${encodeURIComponent(exp.id)}`, {
+        method: "POST",
+        cache: "no-store",
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to generate share link")
+      }
+      const sharePath = typeof json?.share_path === "string" ? json.share_path : ""
+      if (!sharePath) {
+        throw new Error("Server did not return a share link")
+      }
+      setShareUrl(`${window.location.origin}${sharePath}`)
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Failed to generate share link")
+    } finally {
+      setShareLoading(false)
+    }
+  }
+
+  async function revokeShareLink() {
+    if (!shareExperiment) return
+    setShareLoading(true)
+    setShareError(null)
+    try {
+      const res = await fetch(`/api/experiments/history/share?id=${encodeURIComponent(shareExperiment.id)}`, {
+        method: "DELETE",
+        cache: "no-store",
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => null)
+        throw new Error(json?.error || "Failed to revoke share link")
+      }
+      setShareUrl(null)
+      setShareRevoked(true)
+      setShareCopied(false)
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Failed to revoke share link")
+    } finally {
+      setShareLoading(false)
+    }
+  }
+
+  function copyShareUrl() {
+    if (!shareUrl) return
+    navigator.clipboard
+      .writeText(shareUrl)
+      .then(() => {
+        setShareCopied(true)
+        setTimeout(() => setShareCopied(false), 2000)
+      })
+      .catch(() => {
+        setShareError("Could not copy automatically. Please copy the link manually.")
+      })
+  }
 
   async function toggleDetails(id: string) {
     if (expandedId === id) {
@@ -189,7 +284,7 @@ function HistoryPageContent() {
   const effectiveLimit = Number.isFinite(nextLimit) && nextLimit > 0 ? Math.min(nextLimit, 200) : DEFAULT_LIMIT
   const effectiveOffset = Number.isFinite(nextOffset) && nextOffset >= 0 ? nextOffset : 0
   const swrKey = `history:${effectiveLimit}:${effectiveOffset}`
-  const { data: swrData, error: swrError, isLoading: swrLoading } = useSWR(swrKey, () => getExperimentHistory({ limit: effectiveLimit, offset: effectiveOffset }), {
+  const { data: swrData, error: swrError, isLoading: swrLoading, isValidating: swrValidating, mutate: mutateHistory } = useSWR(swrKey, () => getExperimentHistory({ limit: effectiveLimit, offset: effectiveOffset }), {
     revalidateOnFocus: false,
     dedupingInterval: 5000,
   })
@@ -279,7 +374,8 @@ function HistoryPageContent() {
                       Back to Experiments
                     </Link>
                   </Button>
-                  <Button variant="outline" onClick={() => navigate(offset)}>
+                  <Button variant="outline" onClick={() => void mutateHistory()} disabled={swrValidating}>
+                    <RefreshCw className={`mr-2 h-4 w-4 ${swrValidating ? "animate-spin" : ""}`} />
                     Refresh
                   </Button>
                 </div>
@@ -399,17 +495,19 @@ function HistoryPageContent() {
                           <TableHead className="w-64">Experiment</TableHead>
                           <TableHead className="w-28">Platform</TableHead>
                           <TableHead className="w-36">Fault Type</TableHead>
-                          <TableHead className="w-40">State / Phase</TableHead>
+                          <TableHead className="w-44">State / Summary</TableHead>
                           <TableHead className="w-36">Created</TableHead>
                           <TableHead className="w-36">Last Updated</TableHead>
-                          <TableHead className="w-56 text-right">Actions</TableHead>
+                          <TableHead className="w-64 text-right">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {filteredItems.map((item) => {
                           const detailedItem = detailById[item.experiment.id] ?? item
                           const isExpanded = expandedId === item.experiment.id
-                          const isLoadingDetail = Boolean(detailLoadingById[item.experiment.id])
+                          const summaryBadge = asSummaryLabel(item)
+                          const encodedId = encodeURIComponent(item.experiment.id)
+                          const encodedPlatform = encodeURIComponent(item.experiment.target_type)
                           return (
                               <Fragment key={item.experiment.id}>
                               <TableRow>
@@ -422,26 +520,34 @@ function HistoryPageContent() {
                               <TableCell className="capitalize">{item.experiment.fault_type}</TableCell>
                               <TableCell>
                                 <div className="space-y-1">
-                                  <div className="text-sm font-medium capitalize">{item.experiment.state}</div>
-                                  <div className="text-xs text-muted-foreground capitalize">{item.experiment.phase}</div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-sm font-medium capitalize">{item.experiment.state}</span>
+                                    <span className="text-xs text-muted-foreground capitalize">· {item.experiment.phase}</span>
+                                  </div>
+                                  <Badge variant={summaryBadge.tone} className="text-[10px] capitalize">
+                                    {summaryBadge.label}
+                                  </Badge>
                                 </div>
                               </TableCell>
                               <TableCell>{formatDate(item.experiment.created_at)}</TableCell>
                               <TableCell>{formatDate(item.experiment.updated_at)}</TableCell>
                               <TableCell className="text-right align-middle">
-                                <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                                <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                  <Button variant="ghost" size="sm" onClick={() => void openShareDialog(item.experiment)} className="flex-shrink-0">
+                                    <Share2 className="mr-1.5 h-3.5 w-3.5" />
+                                    Share
+                                  </Button>
                                   <Button variant="ghost" size="sm" asChild className="flex-shrink-0">
-                                    <Link href={`/metrics?id=${item.experiment.id}&platform=${item.experiment.target_type}`}>
-                                      <ChevronDown className={`mr-2 h-4 w-4`} />
+                                    <Link href={`/metrics?id=${encodedId}&platform=${encodedPlatform}`}>
+                                      <ChevronDown className="mr-1.5 h-3.5 w-3.5" />
                                       Details
                                     </Link>
                                   </Button>
                                   <Button variant="ghost" size="sm" asChild className="flex-shrink-0">
-                                    <Link href={`/experiments/${item.experiment.id}/live?platform=${item.experiment.target_type}`}>
+                                    <Link href={`/experiments/${encodedId}/live?platform=${encodedPlatform}`}>
                                       View
                                     </Link>
                                   </Button>
-                                  {/* Logs action removed per user request */}
                                 </div>
                               </TableCell>
                             </TableRow>
@@ -494,6 +600,87 @@ function HistoryPageContent() {
           </Card>
         </div>
       </div>
+
+      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Share2 className="h-4 w-4 text-primary" />
+              Share Experiment Report
+            </DialogTitle>
+            <DialogDescription>
+              Anyone with this link can view a read-only snapshot of{" "}
+              <span className="font-mono text-foreground">{shareExperiment?.id ?? "this experiment"}</span>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {shareLoading && !shareUrl ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                Generating share link...
+              </div>
+            ) : shareUrl ? (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Input value={shareUrl} readOnly className="font-mono text-xs" aria-label="Shareable report URL" />
+                  <Button variant="outline" size="sm" onClick={copyShareUrl} className="shrink-0">
+                    {shareCopied ? (
+                      <>
+                        <CheckCircle2 className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-1.5 h-3.5 w-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Creating a new link replaces any previous link for this experiment.
+                </p>
+              </div>
+            ) : shareRevoked ? (
+              <p className="text-sm text-muted-foreground">
+                The share link has been revoked. Anyone using the previous URL can no longer view this report.
+              </p>
+            ) : null}
+
+            {shareError && <p className="text-sm text-destructive">{shareError}</p>}
+          </div>
+
+          <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
+            <div className="flex items-center gap-2">
+              {shareUrl && (
+                <Button variant="destructive" size="sm" onClick={() => void revokeShareLink()} disabled={shareLoading}>
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  Revoke Link
+                </Button>
+              )}
+              {shareRevoked && shareExperiment && (
+                <Button variant="outline" size="sm" onClick={() => void openShareDialog(shareExperiment)} disabled={shareLoading}>
+                  Generate New Link
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {shareUrl && (
+                <Button variant="outline" size="sm" asChild>
+                  <a href={shareUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                    Open Report
+                  </a>
+                </Button>
+              )}
+              <Button size="sm" onClick={() => setShareOpen(false)}>
+                Done
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

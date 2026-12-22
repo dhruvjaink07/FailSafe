@@ -78,7 +78,7 @@ func (p *Postgres) CreateAPIKey(environment, role, name, ownerID string) (string
 func (p *Postgres) LookupAPIKeyByHash(hashHex string) (*models.APIKey, error) {
 	var apiKey models.APIKey
 	err := p.Pool.QueryRow(context.Background(), `
-		SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), created_at
+		SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
 		FROM api_keys
 		WHERE key_hash = $1
 	`, strings.TrimSpace(hashHex)).Scan(
@@ -89,6 +89,8 @@ func (p *Postgres) LookupAPIKeyByHash(hashHex string) (*models.APIKey, error) {
 		&apiKey.Environment,
 		&apiKey.Role,
 		&apiKey.OwnerID,
+		&apiKey.UsageCount,
+		&apiKey.LastUsedAt,
 		&apiKey.CreatedAt,
 	)
 	if err != nil {
@@ -112,12 +114,12 @@ func (p *Postgres) ListAPIKeys(environment string) ([]models.APIKey, error) {
 	var err error
 	if strings.TrimSpace(environment) == "" {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), created_at
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
 			FROM api_keys ORDER BY created_at DESC
 		`)
 	} else {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), created_at
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
 			FROM api_keys WHERE environment = $1 ORDER BY created_at DESC
 		`, strings.TrimSpace(environment))
 	}
@@ -132,12 +134,12 @@ func (p *Postgres) ListAPIKeysByOwner(ownerID, environment string) ([]models.API
 	var err error
 	if strings.TrimSpace(environment) == "" {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), created_at
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
 			FROM api_keys WHERE owner_id = $1::uuid ORDER BY created_at DESC
 		`, strings.TrimSpace(ownerID))
 	} else {
 		rows, err = p.Pool.Query(context.Background(), `
-			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), created_at
+			SELECT id, key_hash, COALESCE(key_prefix, ''), COALESCE(name, ''), environment, role, COALESCE(owner_id::text, ''), COALESCE(usage_count, 0), last_used_at, created_at
 			FROM api_keys WHERE owner_id = $1::uuid AND environment = $2 ORDER BY created_at DESC
 		`, strings.TrimSpace(ownerID), strings.TrimSpace(environment))
 	}
@@ -152,7 +154,7 @@ func scanAPIKeys(rows pgx.Rows) ([]models.APIKey, error) {
 	result := make([]models.APIKey, 0)
 	for rows.Next() {
 		var k models.APIKey
-		if err := rows.Scan(&k.ID, &k.KeyHash, &k.KeyPrefix, &k.Name, &k.Environment, &k.Role, &k.OwnerID, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.KeyHash, &k.KeyPrefix, &k.Name, &k.Environment, &k.Role, &k.OwnerID, &k.UsageCount, &k.LastUsedAt, &k.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, k)
@@ -168,6 +170,19 @@ func (p *Postgres) PingAPIKeyStore() error {
 		return fmt.Errorf("postgres not initialized")
 	}
 	return nil
+}
+
+func (p *Postgres) RecordAPIKeyUsage(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	_, err := p.Pool.Exec(context.Background(), `
+		UPDATE api_keys
+		SET usage_count = COALESCE(usage_count, 0) + 1,
+		    last_used_at = NOW()
+		WHERE id = $1::uuid
+	`, strings.TrimSpace(id))
+	return err
 }
 
 func (p *Postgres) IsAPIKeyOwnedBy(id, ownerID string) (bool, error) {

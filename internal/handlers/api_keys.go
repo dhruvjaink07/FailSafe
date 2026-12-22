@@ -28,6 +28,11 @@ type APIKeyOwnerStore interface {
 	IsAPIKeyOwnedBy(id, ownerID string) (bool, error)
 }
 
+// Optional interface implemented by Postgres for API key usage tracking.
+type APIKeyUsageStore interface {
+	RecordAPIKeyUsage(id string) error
+}
+
 const apiContextKey = "api_ctx"
 
 var roleRank = map[string]int{
@@ -73,6 +78,10 @@ func RequireAPIKey(store APIKeyStore, allowedRoles []string, action string, next
 			Role:  apiKey.Role,
 		}
 		log.Printf("api_key_id=%s endpoint=%s timestamp=%s action=%s", apiCtx.KeyID, r.URL.Path, time.Now().UTC().Format(time.RFC3339), action)
+		if usageStore, ok := store.(APIKeyUsageStore); ok {
+			keyID := apiCtx.KeyID
+			go func() { _ = usageStore.RecordAPIKeyUsage(keyID) }()
+		}
 
 		requestWithCtx := r.WithContext(context.WithValue(r.Context(), apiContextKey, apiCtx))
 		next(w, requestWithCtx)
@@ -114,10 +123,12 @@ func CreateAPIKeyHandler(store APIKeyStore, bootstrapToken string) http.HandlerF
 			http.Error(w, "environment and role are required", http.StatusBadRequest)
 			return
 		}
-		// Self-serve users may mint viewer/engineer keys; only admins or bootstrap token may mint admin keys.
-		if role == "admin" && !isAdminJWT && !hasBootstrap {
-			http.Error(w, "forbidden: only admins can create admin api keys", http.StatusForbidden)
-			return
+		// Self-serve role escalation guard: viewers can only mint viewer keys; engineers up to engineer; only admin/bootstrap can mint admin.
+		if !isAdminJWT && !hasBootstrap {
+			if role == "admin" || (role == "engineer" && !roleAllowed(apiCtx.Role, []string{"engineer"})) {
+				http.Error(w, "forbidden: cannot create a key with higher role than your account", http.StatusForbidden)
+				return
+			}
 		}
 
 		ownerID := apiCtx.UserID

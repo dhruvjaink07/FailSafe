@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"time"
@@ -599,4 +601,91 @@ func isNoRows(err error) bool {
 		return false
 	}
 	return errors.Is(err, pgx.ErrNoRows)
+}
+
+func (p *Postgres) CreateExperimentShareLink(experimentID, apiKeyID string) (string, error) {
+	if strings.TrimSpace(experimentID) == "" {
+		return "", errors.New("experiment id required")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(buf)
+
+	var tag pgconn.CommandTag
+	var err error
+	if strings.TrimSpace(apiKeyID) != "" {
+		tag, err = p.Pool.Exec(context.Background(), `
+			UPDATE experiments SET share_token = $1, shared_at = NOW()
+			WHERE id = $2::uuid AND api_key_id = $3::uuid
+		`, token, strings.TrimSpace(experimentID), strings.TrimSpace(apiKeyID))
+	} else {
+		tag, err = p.Pool.Exec(context.Background(), `
+			UPDATE experiments SET share_token = $1, shared_at = NOW()
+			WHERE id = $2::uuid
+		`, token, strings.TrimSpace(experimentID))
+	}
+	if err != nil {
+		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", errors.New("experiment not found or access denied")
+	}
+	return token, nil
+}
+
+func (p *Postgres) RevokeExperimentShareLink(experimentID, apiKeyID string) error {
+	if strings.TrimSpace(experimentID) == "" {
+		return errors.New("experiment id required")
+	}
+	var err error
+	if strings.TrimSpace(apiKeyID) != "" {
+		_, err = p.Pool.Exec(context.Background(), `
+			UPDATE experiments SET share_token = NULL, shared_at = NULL
+			WHERE id = $1::uuid AND api_key_id = $2::uuid
+		`, strings.TrimSpace(experimentID), strings.TrimSpace(apiKeyID))
+	} else {
+		_, err = p.Pool.Exec(context.Background(), `
+			UPDATE experiments SET share_token = NULL, shared_at = NULL
+			WHERE id = $1::uuid
+		`, strings.TrimSpace(experimentID))
+	}
+	return err
+}
+
+func (p *Postgres) GetSharedExperiment(shareToken string) (map[string]interface{}, error) {
+	if strings.TrimSpace(shareToken) == "" {
+		return nil, nil
+	}
+	var id, faultType, state, phase, targetType string
+	var createdAt, updatedAt time.Time
+	err := p.Pool.QueryRow(context.Background(), `
+		SELECT
+			e.id::text,
+			COALESCE(e.fault_type, ''),
+			COALESCE(e.state, ''),
+			COALESCE(e.phase, ''),
+			e.created_at,
+			e.updated_at,
+			CASE
+				WHEN be.experiment_id IS NOT NULL THEN 'backend'
+				WHEN ae.experiment_id IS NOT NULL THEN 'android'
+				WHEN fe.experiment_id IS NOT NULL THEN 'frontend'
+				ELSE 'backend'
+			END AS target_type
+		FROM experiments e
+		LEFT JOIN backend_experiments be ON be.experiment_id = e.id
+		LEFT JOIN android_experiments ae ON ae.experiment_id = e.id
+		LEFT JOIN frontend_experiments fe ON fe.experiment_id = e.id
+		WHERE e.share_token = $1
+		LIMIT 1
+	`, strings.TrimSpace(shareToken)).Scan(&id, &faultType, &state, &phase, &createdAt, &updatedAt, &targetType)
+	if err != nil {
+		if isNoRows(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return p.buildHistoryItem(id, faultType, state, phase, createdAt, updatedAt, targetType)
 }

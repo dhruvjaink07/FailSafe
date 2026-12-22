@@ -15,8 +15,11 @@ import (
 )
 
 type FakeOrch struct {
-	items []map[string]interface{}
-	logs  string
+	items      []map[string]interface{}
+	logs       string
+	sharedItem map[string]interface{}
+	shareToken string
+	revokedID  string
 }
 
 func (f *FakeOrch) StartExperiment(faultType string, targets []string, targetType string, observedEndpoints []string, observationType string, duration int, adaptive bool, stepIntensity int, maxIntensity int, deps models.DependencyGraph, targetMap map[string][]string, scheduledFaults []models.ScheduledFault, expected models.ExpectedState, androidOptions *orchestrator.AndroidRunOptions, androidApp *orchestrator.AndroidAppConfig, frontendRun *models.FrontendRunConfig, apiCtx *models.APIContext) (*models.Experiment, error) {
@@ -55,6 +58,22 @@ func (f *FakeOrch) GetExperimentHistoryCount(apiKeyID string) (int, error) {
 
 func (f *FakeOrch) GetExperimentHistoryDetail(apiKeyID string, experimentID string) (map[string]interface{}, error) {
 	return nil, nil
+}
+
+func (f *FakeOrch) CreateExperimentShareLink(apiKeyID string, experimentID string) (string, error) {
+	if f.shareToken == "" {
+		return "tok_12345678901234567890123456789012", nil
+	}
+	return f.shareToken, nil
+}
+
+func (f *FakeOrch) RevokeExperimentShareLink(apiKeyID string, experimentID string) error {
+	f.revokedID = experimentID
+	return nil
+}
+
+func (f *FakeOrch) GetSharedExperiment(shareToken string) (map[string]interface{}, error) {
+	return f.sharedItem, nil
 }
 func (f *FakeOrch) GetBackendLogs(apiKeyID string, experimentID string, tail int) (string, error) {
 	return f.logs, nil
@@ -189,4 +208,59 @@ func TestExperimentBackendLogsHandler(t *testing.T) {
 // the package's unexported key. Tests are in the same package so they can use it.
 func contextWithAPI(ctx context.Context, a models.APIContext) context.Context {
 	return context.WithValue(ctx, apiContextKey, a)
+}
+
+func TestExperimentHistoryShareAndSharedHandlers(t *testing.T) {
+	validToken := "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+	fake := &FakeOrch{
+		shareToken: validToken,
+		sharedItem: map[string]interface{}{"experiment": map[string]interface{}{"id": "exp-1"}},
+	}
+
+	shareHandler := ExperimentHistoryShareHandler(fake)
+	postReq := httptest.NewRequest(http.MethodPost, "/experiments/history/share?id=exp-1", nil)
+	postReq = postReq.WithContext(contextWithAPI(postReq.Context(), models.APIContext{KeyID: "key-1"}))
+	postRes := httptest.NewRecorder()
+	shareHandler(postRes, postReq)
+	if postRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 on POST share, got %d: %s", postRes.Code, postRes.Body.String())
+	}
+	var shareBody map[string]string
+	if err := json.Unmarshal(postRes.Body.Bytes(), &shareBody); err != nil {
+		t.Fatalf("decode share response: %v", err)
+	}
+	if shareBody["share_token"] != validToken || shareBody["share_path"] != "/share/"+validToken {
+		t.Fatalf("unexpected share body: %+v", shareBody)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/experiments/history/share?id=exp-1", nil)
+	delReq = delReq.WithContext(contextWithAPI(delReq.Context(), models.APIContext{KeyID: "key-1"}))
+	delRes := httptest.NewRecorder()
+	shareHandler(delRes, delReq)
+	if delRes.Code != http.StatusNoContent || fake.revokedID != "exp-1" {
+		t.Fatalf("expected 204 and revokedID=exp-1, got %d / %q", delRes.Code, fake.revokedID)
+	}
+
+	sharedHandler := SharedExperimentHandler(fake)
+	badReq := httptest.NewRequest(http.MethodGet, "/experiments/shared?token=short", nil)
+	badRes := httptest.NewRecorder()
+	sharedHandler(badRes, badReq)
+	if badRes.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid token, got %d", badRes.Code)
+	}
+
+	okReq := httptest.NewRequest(http.MethodGet, "/experiments/shared?token="+validToken, nil)
+	okRes := httptest.NewRecorder()
+	sharedHandler(okRes, okReq)
+	if okRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid shared token, got %d", okRes.Code)
+	}
+
+	fake.sharedItem = nil
+	missReq := httptest.NewRequest(http.MethodGet, "/experiments/shared?token="+validToken, nil)
+	missRes := httptest.NewRecorder()
+	sharedHandler(missRes, missReq)
+	if missRes.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing shared report, got %d", missRes.Code)
+	}
 }
