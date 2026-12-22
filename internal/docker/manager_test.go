@@ -6,6 +6,9 @@ import (
 )
 
 func TestContainerLifeCycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires live docker daemon")
+	}
 
 	manager := NewManager()
 

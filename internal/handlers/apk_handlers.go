@@ -42,11 +42,16 @@ func UploadAPKHandler() http.HandlerFunc {
 
 		// Disclaimer: APK_UPLOAD_MEMORY_MB controls the in-memory multipart buffer
 		// (default 32 MB); larger uploads spill to temp disk files automatically.
-		// Adjust to fit your target APK sizes and available server RAM.
+		// APK_MAX_UPLOAD_MB optionally caps total request body size (unset = custom/unlimited).
 		maxMemMB := int64(32)
 		if v := strings.TrimSpace(os.Getenv("APK_UPLOAD_MEMORY_MB")); v != "" {
 			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed > 0 {
 				maxMemMB = parsed
+			}
+		}
+		if v := strings.TrimSpace(os.Getenv("APK_MAX_UPLOAD_MB")); v != "" {
+			if maxBodyMB, err := strconv.ParseInt(v, 10, 64); err == nil && maxBodyMB > 0 {
+				r.Body = http.MaxBytesReader(w, r.Body, maxBodyMB<<20)
 			}
 		}
 		if err := r.ParseMultipartForm(maxMemMB << 20); err != nil {

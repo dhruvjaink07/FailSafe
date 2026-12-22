@@ -146,7 +146,10 @@ func (o *Orchestrator) StartExperiment(
 	if isFrontendOnly {
 		o.startFrontendRunner(id, exp)
 	}
+	o.mu.Lock()
+	snapshot := *exp
+	o.mu.Unlock()
 	go o.runTimeline(id)
 
-	return exp, nil
+	return &snapshot, nil
 }

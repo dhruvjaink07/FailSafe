@@ -2,6 +2,7 @@
 .gitignore
 .env
 .env.*
+env
 *.sql
 *.sql.gz
 scratch/

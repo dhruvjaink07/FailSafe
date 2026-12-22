@@ -122,8 +122,17 @@ func TestCreateAPIKeyHandler(t *testing.T) {
 
 	handler := CreateAPIKeyHandler(store, "bootstrap-secret")
 
+	unauthReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"engineer","name":"team-a"}`))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthRes := httptest.NewRecorder()
+	handler(unauthRes, unauthReq)
+	if unauthRes.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without bootstrap token, got %d", unauthRes.Code)
+	}
+
 	req := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"engineer","name":"team-a"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-bootstrap-token", "bootstrap-secret")
 	res := httptest.NewRecorder()
 	handler(res, req)
 
@@ -149,6 +158,7 @@ func TestCreateAPIKeyHandlerAllowsAnySupportedRoleAndEnv(t *testing.T) {
 
 	prodReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"prod","role":"engineer","name":"team-a"}`))
 	prodReq.Header.Set("Content-Type", "application/json")
+	prodReq.Header.Set("x-bootstrap-token", "bootstrap-secret")
 	prodRes := httptest.NewRecorder()
 	handler(prodRes, prodReq)
 	if prodRes.Code != http.StatusOK {
@@ -157,6 +167,7 @@ func TestCreateAPIKeyHandlerAllowsAnySupportedRoleAndEnv(t *testing.T) {
 
 	adminReq := httptest.NewRequest(http.MethodPost, "/internal/api-keys/create", strings.NewReader(`{"environment":"dev","role":"admin","name":"team-a"}`))
 	adminReq.Header.Set("Content-Type", "application/json")
+	adminReq.Header.Set("x-bootstrap-token", "bootstrap-secret")
 	adminRes := httptest.NewRecorder()
 	handler(adminRes, adminReq)
 	if adminRes.Code != http.StatusOK {

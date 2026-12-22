@@ -39,6 +39,10 @@ func SignupHandler(db UserStore) http.HandlerFunc {
 			http.Error(w, "email and password required", http.StatusBadRequest)
 			return
 		}
+		if len(req.Password) < 8 {
+			http.Error(w, "password must be at least 8 characters", http.StatusBadRequest)
+			return
+		}
 		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			http.Error(w, "failed to process password", http.StatusInternalServerError)

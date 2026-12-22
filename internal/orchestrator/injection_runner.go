@@ -204,6 +204,13 @@ func (o *Orchestrator) runScenarioFaults(id string) {
 	}
 
 	for _, scheduled := range scenario {
+		o.mu.Lock()
+		cur := o.experiments[id]
+		stopped := cur == nil || cur.State != models.StateRunning
+		o.mu.Unlock()
+		if stopped {
+			return
+		}
 		target := start.Add(time.Duration(scheduled.At) * time.Second)
 		if wait := time.Until(target); wait > 0 {
 			time.Sleep(wait)

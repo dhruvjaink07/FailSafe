@@ -160,6 +160,7 @@ func main() {
 	if err := handlers.StopPythonServer(); err != nil {
 		log.Printf("warning: failed to stop python server: %v", err)
 	}
+	db.Pool.Close()
 
 	log.Println("Server exited")
 }

@@ -81,7 +81,10 @@ except Exception as e:
 		} else {
 			fmt.Fprintf(os.Stderr, "python diag output:\n%s\n", string(out))
 		}
+		superviseMu.Lock()
 		superviseStop = make(chan struct{})
+		stopCh := superviseStop
+		superviseMu.Unlock()
 		go func() {
 			backoff := time.Second
 			for {
@@ -110,7 +113,7 @@ except Exception as e:
 							backoff = 30 * time.Second
 						}
 						continue
-					case <-superviseStop:
+					case <-stopCh:
 						return
 					}
 				}
@@ -155,12 +158,13 @@ except Exception as e:
 							backoff = 30 * time.Second
 						}
 						continue
-					case <-superviseStop:
+					case <-stopCh:
 						return
 					}
-				case <-superviseStop:
-					// stop requested: try to kill process then exit
+				case <-stopCh:
+					// stop requested: kill and reap process then exit
 					_ = cmd.Process.Kill()
+					<-exitCh
 					return
 				}
 			}
@@ -183,12 +187,13 @@ except Exception as e:
 func StopPythonServer() error {
 	superviseMu.Lock()
 	shutdownReq = true
+	stopCh := superviseStop
 	superviseMu.Unlock()
 
 	// signal supervisor to stop safely (prevents double-close panic)
-	if superviseStop != nil {
+	if stopCh != nil {
 		superviseStopOnce.Do(func() {
-			close(superviseStop)
+			close(stopCh)
 		})
 	}
 

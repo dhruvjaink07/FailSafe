@@ -47,12 +47,12 @@ func MJPEGPreviewHandler() http.HandlerFunc {
 			default:
 			}
 
-			// Build adb command
+			// Build adb command tied to request context so disconnect terminates screencap
 			var cmd *exec.Cmd
 			if device != "" {
-				cmd = exec.Command("adb", "-s", device, "exec-out", "screencap", "-p")
+				cmd = exec.CommandContext(ctx, "adb", "-s", device, "exec-out", "screencap", "-p")
 			} else {
-				cmd = exec.Command("adb", "exec-out", "screencap", "-p")
+				cmd = exec.CommandContext(ctx, "adb", "exec-out", "screencap", "-p")
 			}
 
 			// run command and capture output
