@@ -1,0 +1,26 @@
+[
+  {
+    "type": "background_app",
+    "at": 3,
+    "duration_seconds": 4,
+    "intensity": 50
+  },
+  {
+    "type": "network_flaky",
+    "at": 8,
+    "duration_seconds": 6,
+    "intensity": 70
+  },
+  {
+    "type": "kill_app",
+    "at": 16,
+    "duration_seconds": 2,
+    "intensity": 100
+  },
+  {
+    "type": "foreground_app",
+    "at": 20,
+    "duration_seconds": 3,
+    "intensity": 0
+  }
+]

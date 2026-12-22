@@ -1,0 +1,20 @@
+[
+  {
+    "type": "network_disable",
+    "at": 4,
+    "duration_seconds": 6,
+    "intensity": 100
+  },
+  {
+    "type": "network_latency",
+    "at": 12,
+    "duration_seconds": 6,
+    "intensity": 60
+  },
+  {
+    "type": "network_enable",
+    "at": 20,
+    "duration_seconds": 2,
+    "intensity": 0
+  }
+]

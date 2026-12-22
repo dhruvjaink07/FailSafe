@@ -1,0 +1,32 @@
+[
+  {
+    "type": "revoke_camera",
+    "at": 4,
+    "duration_seconds": 3,
+    "intensity": 80
+  },
+  {
+    "type": "revoke_location",
+    "at": 9,
+    "duration_seconds": 3,
+    "intensity": 80
+  },
+  {
+    "type": "revoke_storage",
+    "at": 14,
+    "duration_seconds": 3,
+    "intensity": 80
+  },
+  {
+    "type": "kill_app",
+    "at": 19,
+    "duration_seconds": 2,
+    "intensity": 100
+  },
+  {
+    "type": "foreground_app",
+    "at": 23,
+    "duration_seconds": 3,
+    "intensity": 0
+  }
+]
