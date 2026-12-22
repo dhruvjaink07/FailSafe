@@ -33,8 +33,15 @@ Thumbs.db
 tmp/
 temp/
 
-# Node (if frontend added later)
+# Node / Optional Web UI
 node_modules/
+web/node_modules/
+web/.next/
+web/out/
+web/.env
+web/.env.local
+web/.env.*
+!web/.env.example
 
 # Coverage
 coverage.out

@@ -70,6 +70,17 @@ Common endpoints:
 - `POST /frontend/metrics` — ingest frontend metrics
 - `POST /upload/apk` — upload an APK and return metadata
 
+## Optional Web UI (`web/`)
+
+The Go controller runs standalone without the UI. When you want the dashboard & Resilience Flight Deck panel:
+
+```bash
+cp web/.env.example web/.env.local   # fill in BACKEND_API_KEY if desired
+cd web && pnpm install --frozen-lockfile && pnpm dev
+```
+
+For Vercel deployments, set **Root Directory** to `web`.
+
 ## Tests & integration
 
 - Integration tests and test harnesses live under `test/` and `internal/`.
