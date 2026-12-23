@@ -84,18 +84,17 @@ For Vercel deployments, set **Root Directory** to `web`.
 ## Fresh Machine / Second Laptop Setup (Neon)
 
 1. Copy `.env.example` to `.env`, set `JWT_SECRET`, `API_KEY_BOOTSTRAP_TOKEN`, and either run `neon link && neon env pull` (pulls `DATABASE_URL` & `DATABASE_URL_UNPOOLED`) or set `DB_URL`.
-2. Start the Go controller (`schema.sql` auto-applies on startup over `DATABASE_URL_UNPOOLED` when set):
-   ```bash
-   go run ./cmd/controller
-   ```
-3. (Optional) Start the Web UI (`web/`), then open `http://localhost:3000/signup` to create your account and scoped API keys.
-4. (Optional ML runtime) Install Python dependencies once (`brew install libomp` first on macOS for LightGBM):
+2. (Optional ML runtime) Install Python dependencies once (`brew install libomp` first on macOS for LightGBM):
    ```bash
    python3 -m venv .venv && source .venv/bin/activate
    pip install -r internal/Prod/requirements.txt
    ```
-   `cmd/controller` auto-starts both gRPC (`50051`) and Flask (`5000`, disable with `ML_HTTP_AUTO_START=false`).
-5. Set `COLLECTOR_INGEST_TOKEN` in `.env` if exposing `/frontend/metrics` or `/experiments/*/status` beyond localhost.
+3. Start all three services (Go controller `:8000`, Python ML gRPC `:50051` + Flask `:5000`, and Next.js `:3000`) with one command:
+   ```bash
+   ./scripts/dev.sh
+   ```
+   Then open `http://localhost:3000/signup` to create your account and scoped API keys (use `ML_HTTP_AUTO_START=false` to skip Flask).
+4. Set `COLLECTOR_INGEST_TOKEN` in `.env` if exposing `/frontend/metrics` or `/experiments/*/status` beyond localhost.
 
 ## Tests & integration
 
