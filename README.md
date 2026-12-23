@@ -72,14 +72,24 @@ Common endpoints:
 
 ## Optional Web UI (`web/`)
 
-The Go controller runs standalone without the UI. When you want the dashboard & Resilience Flight Deck panel:
+The Go controller runs standalone without the UI. When you want the dashboard, self-serve API keys, and Resilience Flight Deck panel:
 
 ```bash
-cp web/.env.example web/.env.local   # fill in BACKEND_API_KEY if desired
+cp web/.env.example web/.env.local   # set NEON_SHARE_FUNCTION_URL or BACKEND_API_KEY if desired
 cd web && pnpm install --frozen-lockfile && pnpm dev
 ```
 
 For Vercel deployments, set **Root Directory** to `web`.
+
+## Fresh Machine / Second Laptop Setup (Neon)
+
+1. Copy `.env.example` to `.env`, set `JWT_SECRET`, `API_KEY_BOOTSTRAP_TOKEN`, and either run `neon link && neon env pull` (pulls `DATABASE_URL` & `DATABASE_URL_UNPOOLED`) or set `DB_URL`.
+2. Start the Go controller (`schema.sql` auto-applies on startup over `DATABASE_URL_UNPOOLED` when set):
+   ```bash
+   go run ./cmd/controller
+   ```
+3. (Optional) Start the Python ML sidecar (`internal/Prod/api.py`) and the Web UI (`web/`), then open `http://localhost:3000/signup` to create your account and scoped API keys.
+4. Set `COLLECTOR_INGEST_TOKEN` in `.env` if exposing `/frontend/metrics` or `/experiments/*/status` beyond localhost.
 
 ## Tests & integration
 

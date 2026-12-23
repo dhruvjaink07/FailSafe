@@ -55,7 +55,9 @@ export default function ApiPage() {
         <h2 className="border-b border-border pb-2 text-2xl font-semibold tracking-tight">Base Configuration</h2>
         <CodeBlock>{`BASE_URL = http://localhost:8000
 HEADERS = {
-  "Content-Type": "application/json"
+  "Content-Type": "application/json",
+  "x-api-key": "fs_your_scoped_key",       // API-key routes (experiments, metrics, containers)
+  "Authorization": "Bearer <jwt_token>"    // Self-serve user routes (/internal/api-keys*, history)
 }`}</CodeBlock>
       </section>
 
@@ -80,8 +82,10 @@ HEADERS = {
             <TableRow><TableCell className="font-mono">201</TableCell><TableCell>Created</TableCell><TableCell className="text-muted-foreground">Experiment started</TableCell></TableRow>
             <TableRow><TableCell className="font-mono">202</TableCell><TableCell>Accepted</TableCell><TableCell className="text-muted-foreground">Metrics accepted</TableCell></TableRow>
             <TableRow><TableCell className="font-mono">400</TableCell><TableCell>Bad Request</TableCell><TableCell className="text-muted-foreground">Invalid payload</TableCell></TableRow>
-            <TableRow><TableCell className="font-mono">401</TableCell><TableCell>Unauthorized</TableCell><TableCell className="text-muted-foreground">Missing API key</TableCell></TableRow>
-            <TableRow><TableCell className="font-mono">404</TableCell><TableCell>Not Found</TableCell><TableCell className="text-muted-foreground">Experiment ID invalid</TableCell></TableRow>
+            <TableRow><TableCell className="font-mono">401</TableCell><TableCell>Unauthorized</TableCell><TableCell className="text-muted-foreground">Missing, expired, or revoked API key / JWT</TableCell></TableRow>
+            <TableRow><TableCell className="font-mono">403</TableCell><TableCell>Forbidden</TableCell><TableCell className="text-muted-foreground">Insufficient role (e.g. viewer on write/share)</TableCell></TableRow>
+            <TableRow><TableCell className="font-mono">404</TableCell><TableCell>Not Found</TableCell><TableCell className="text-muted-foreground">Experiment or non-owned key ID invalid</TableCell></TableRow>
+            <TableRow><TableCell className="font-mono">429</TableCell><TableCell>Too Many Requests</TableCell><TableCell className="text-muted-foreground">Per-IP rate limit exceeded (auth/keys)</TableCell></TableRow>
             <TableRow><TableCell className="font-mono">500</TableCell><TableCell>Server Error</TableCell><TableCell className="text-muted-foreground">Backend error</TableCell></TableRow>
             <TableRow><TableCell className="font-mono">503</TableCell><TableCell>Unavailable</TableCell><TableCell className="text-muted-foreground">Docker not running</TableCell></TableRow>
           </TableBody>
@@ -409,6 +413,30 @@ HEADERS = {
         <h2 className="border-b border-border pb-2 text-2xl font-semibold tracking-tight">Utility Endpoints</h2>
         <Endpoint method="GET" path="/health" title="Health Check">
           <CodeBlock>{`OK`}</CodeBlock>
+        </Endpoint>
+      </section>
+
+      <section className="space-y-6">
+        <h2 className="border-b border-border pb-2 text-2xl font-semibold tracking-tight">Auth, API Keys &amp; Sharing</h2>
+
+        <Endpoint method="POST" path="/internal/auth/signup | /internal/auth/signin" title="Self-Serve Auth">
+          <p>Creates an <code className="font-mono text-xs">engineer</code> user (8+ char password) or signs in and returns a 24h <code className="font-mono text-xs">HS256</code> JWT. Rate-limited to 20 req/min per IP.</p>
+          <CodeBlock>{`// POST /internal/auth/signup
+{ "email": "dev@example.com", "name": "Dev", "password": "strong-password" }
+// -> { "user_id": "...", "token": "<jwt>", "role": "engineer" }`}</CodeBlock>
+        </Endpoint>
+
+        <Endpoint method="POST" path="/internal/api-keys/create" title="Create Scoped API Key">
+          <p>Requires user JWT (role ceiling enforced) or <code className="font-mono text-xs">x-bootstrap-token</code>. Supports optional <code className="font-mono text-xs">expires_in_days</code> (0–3650). Raw secret is returned once only.</p>
+          <CodeBlock>{`{ "name": "ci-runner", "role": "engineer", "environment": "dev", "expires_in_days": 90 }`}</CodeBlock>
+        </Endpoint>
+
+        <Endpoint method="GET" path="/internal/api-keys/usage?id={key_id}&amp;hours={24..720}" title="Per-Key Usage Breakdown">
+          <p>Returns total/error counts, grouped action/endpoint counts, and recent requests for the key owner (or any key for <code className="font-mono text-xs">admin</code>). Revoking (<code className="font-mono text-xs">POST /internal/api-keys/revoke</code>) soft-revokes keys so past experiment history remains intact.</p>
+        </Endpoint>
+
+        <Endpoint method="POST" path="/experiments/history/share?id={experiment_id}" title="Share &amp; Revoke Read-Only Report">
+          <p>Requires <code className="font-mono text-xs">engineer</code> or <code className="font-mono text-xs">admin</code> (owner-scoped for non-admins). <code className="font-mono text-xs">POST</code> creates a share link (<code className="font-mono text-xs">/share/&#123;token&#125;</code>); <code className="font-mono text-xs">DELETE</code> revokes it; public <code className="font-mono text-xs">GET /experiments/shared?token=&#123;token&#125;</code> (or the Neon Share Function) reads the snapshot.</p>
         </Endpoint>
       </section>
 

@@ -147,12 +147,13 @@ export default function DocsPage() {
           </div>
 
           <div className="space-y-2">
-            <h3 className="font-semibold">2. Create an API key</h3>
+            <h3 className="font-semibold">2. Create an account &amp; API key</h3>
             <p className="text-sm text-muted-foreground">
-              Generate an API key from the Settings page to authenticate your requests.
+              Sign up at <code className="font-mono text-xs">/signup</code> and mint a scoped, optional-expiry key in{" "}
+              <strong>Settings → API Keys</strong>, or call the API with your JWT (or <code className="font-mono text-xs">x-bootstrap-token</code>):
             </p>
             <div className="bg-muted rounded-lg p-4 font-mono text-sm overflow-x-auto">
-              <code>curl -X POST http://localhost:8000/api-keys \{"\n"}  -H &quot;Content-Type: application/json&quot; \{"\n"}  -d &apos;{`{"name": "my-key", "role": "engineer"}`}&apos;</code>
+              <code>curl -X POST http://localhost:8000/internal/api-keys/create \{"\n"}  -H &quot;Authorization: Bearer YOUR_JWT&quot; \{"\n"}  -H &quot;Content-Type: application/json&quot; \{"\n"}  -d &apos;{`{"name": "my-key", "role": "engineer", "environment": "dev", "expires_in_days": 90}`}&apos;</code>
             </div>
           </div>
 
