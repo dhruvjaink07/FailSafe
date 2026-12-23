@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	pythonCmdMu sync.Mutex
-	pythonCmd   *exec.Cmd
+	pythonCmdMu    sync.Mutex
+	pythonCmd      *exec.Cmd
+	pythonHTTPCmd  *exec.Cmd
 	// supervision control
 	superviseOnce     sync.Once
 	superviseStopOnce sync.Once
@@ -171,6 +172,33 @@ except Exception as e:
 		}()
 	})
 
+	// Start optional Flask HTTP server for dashboard /ml/* routes alongside gRPC.
+	if auto := os.Getenv("ML_HTTP_AUTO_START"); auto != "false" && auto != "0" {
+		pythonCmdMu.Lock()
+		alreadyHTTP := pythonHTTPCmd != nil && pythonHTTPCmd.Process != nil
+		pythonCmdMu.Unlock()
+		if !alreadyHTTP {
+			httpCmd := exec.CommandContext(ctx, pythonExec, "-m", "internal.Prod.api")
+			httpCmd.Stdout = os.Stdout
+			httpCmd.Stderr = os.Stderr
+			if err := httpCmd.Start(); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: failed to start python ML HTTP API: %v\n", err)
+			} else {
+				pythonCmdMu.Lock()
+				pythonHTTPCmd = httpCmd
+				pythonCmdMu.Unlock()
+				go func() {
+					_ = httpCmd.Wait()
+					pythonCmdMu.Lock()
+					if pythonHTTPCmd == httpCmd {
+						pythonHTTPCmd = nil
+					}
+					pythonCmdMu.Unlock()
+				}()
+			}
+		}
+	}
+
 	// Poll health until ready or timeout
 	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
 	for time.Now().Before(deadline) {
@@ -199,6 +227,10 @@ func StopPythonServer() error {
 
 	pythonCmdMu.Lock()
 	defer pythonCmdMu.Unlock()
+	if pythonHTTPCmd != nil && pythonHTTPCmd.Process != nil {
+		_ = pythonHTTPCmd.Process.Kill()
+		pythonHTTPCmd = nil
+	}
 	if pythonCmd == nil || pythonCmd.Process == nil {
 		return nil
 	}

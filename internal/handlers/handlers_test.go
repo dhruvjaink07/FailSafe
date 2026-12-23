@@ -333,3 +333,58 @@ func TestExperimentHistoryOwnerScopingAndJWTRoleGuard(t *testing.T) {
 		t.Fatalf("expected 204 and owner-scoped revoke for user-alice, got %d / %q", engDelRes.Code, ownerFake.revokedBy)
 	}
 }
+
+func TestMLScopedProxyHandlerTenantInjection(t *testing.T) {
+	var gotQuery string
+	var gotToken string
+	var gotPath string
+	mlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotToken = r.Header.Get("x-ml-internal-token")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer mlSrv.Close()
+
+	t.Setenv("ML_INTERNAL_TOKEN", "ml-secret-123")
+	h := MLScopedProxyHandler(mlSrv.URL)
+
+	// Disallowed path
+	badReq := httptest.NewRequest(http.MethodGet, "/ml/admin", nil)
+	badRes := httptest.NewRecorder()
+	h(badRes, badReq)
+	if badRes.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed ML path, got %d", badRes.Code)
+	}
+
+	// Non-admin JWT overwrites spoofed owner_id
+	engReq := httptest.NewRequest(http.MethodGet, "/ml/predict/latest?limit=15&owner_id=spoofed", nil)
+	engReq = engReq.WithContext(contextWithAPI(engReq.Context(), models.APIContext{UserID: "alice-id", Role: "engineer"}))
+	engRes := httptest.NewRecorder()
+	h(engRes, engReq)
+	if engRes.Code != http.StatusOK || gotPath != "/api/predict/latest" || gotToken != "ml-secret-123" {
+		t.Fatalf("unexpected proxy result code=%d path=%q token=%q", engRes.Code, gotPath, gotToken)
+	}
+	if !strings.Contains(gotQuery, "owner_id=alice-id") || strings.Contains(gotQuery, "spoofed") {
+		t.Fatalf("expected owner_id=alice-id without spoofed, got %q", gotQuery)
+	}
+
+	// API key caller scopes by api_key_id
+	keyReq := httptest.NewRequest(http.MethodGet, "/ml/forecast?steps=5", nil)
+	keyReq = keyReq.WithContext(contextWithAPI(keyReq.Context(), models.APIContext{KeyID: "key-99", Role: "viewer"}))
+	keyRes := httptest.NewRecorder()
+	h(keyRes, keyReq)
+	if keyRes.Code != http.StatusOK || !strings.Contains(gotQuery, "api_key_id=key-99") {
+		t.Fatalf("expected api_key_id=key-99, got code=%d query=%q", keyRes.Code, gotQuery)
+	}
+
+	// Admin caller is unscoped
+	admReq := httptest.NewRequest(http.MethodGet, "/ml/explain/global", nil)
+	admReq = admReq.WithContext(contextWithAPI(admReq.Context(), models.APIContext{UserID: "admin-1", Role: "admin"}))
+	admRes := httptest.NewRecorder()
+	h(admRes, admReq)
+	if admRes.Code != http.StatusOK || strings.Contains(gotQuery, "owner_id") || strings.Contains(gotQuery, "api_key_id") {
+		t.Fatalf("expected unscoped admin query, got %q", gotQuery)
+	}
+}

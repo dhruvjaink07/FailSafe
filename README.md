@@ -88,8 +88,14 @@ For Vercel deployments, set **Root Directory** to `web`.
    ```bash
    go run ./cmd/controller
    ```
-3. (Optional) Start the Python ML sidecar (`internal/Prod/api.py`) and the Web UI (`web/`), then open `http://localhost:3000/signup` to create your account and scoped API keys.
-4. Set `COLLECTOR_INGEST_TOKEN` in `.env` if exposing `/frontend/metrics` or `/experiments/*/status` beyond localhost.
+3. (Optional) Start the Web UI (`web/`), then open `http://localhost:3000/signup` to create your account and scoped API keys.
+4. (Optional ML runtime) Install Python dependencies once (`brew install libomp` first on macOS for LightGBM):
+   ```bash
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r internal/Prod/requirements.txt
+   ```
+   `cmd/controller` auto-starts both gRPC (`50051`) and Flask (`5000`, disable with `ML_HTTP_AUTO_START=false`).
+5. Set `COLLECTOR_INGEST_TOKEN` in `.env` if exposing `/frontend/metrics` or `/experiments/*/status` beyond localhost.
 
 ## Tests & integration
 

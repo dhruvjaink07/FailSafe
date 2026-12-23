@@ -5,6 +5,7 @@ REST API for the Failsafe ML Pipeline. Serves inference and explainability resul
 to the frontend and Go orchestrator.
 """
 
+import hmac
 import os
 import json
 from flask import Flask, jsonify, request
@@ -56,6 +57,25 @@ load_env()
 app = Flask(__name__)
 CORS(app)  # Allow frontend to call directly
 
+
+@app.before_request
+def _verify_internal_token():
+    if request.path == "/api/health" or request.method == "OPTIONS":
+        return None
+    expected = (os.environ.get("ML_INTERNAL_TOKEN") or "").strip()
+    if not expected:
+        return None
+    provided = (request.headers.get("x-ml-internal-token") or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        return jsonify({"error": "unauthorized"}), 401
+    return None
+
+
+def _tenant_scope():
+    owner_id = (request.args.get("owner_id") or "").strip() or None
+    api_key_id = (request.args.get("api_key_id") or "").strip() or None
+    return owner_id, api_key_id
+
 @app.errorhandler(Exception)
 def handle_exception(e):
     import traceback
@@ -83,8 +103,9 @@ def predict_latest():
     """Predict risk for the latest experiments loaded from DB."""
     limit = request.args.get("limit", default=20, type=int)
     sarima_weight = request.args.get("sarima_weight", default=None, type=float)
-    
-    df = load_experiment_features(limit=limit, desc=True)
+    owner_id, api_key_id = _tenant_scope()
+
+    df = load_experiment_features(limit=limit, desc=True, owner_id=owner_id, api_key_id=api_key_id)
     if df.empty:
         return jsonify([])
         
@@ -141,7 +162,8 @@ def get_explain_global():
     """Get global SHAP feature importance."""
     # explain.py global_explain writes to CSV, we can read it or adapt it.
     from .config import OUTPUTS_DIR
-    df = load_experiment_features(limit=200) # Get a good sample for global
+    owner_id, api_key_id = _tenant_scope()
+    df = load_experiment_features(limit=200, owner_id=owner_id, api_key_id=api_key_id) # Get a good sample for global
     if df.empty:
         return jsonify([])
         
@@ -176,9 +198,8 @@ def get_explain_local():
         return jsonify({"error": "Missing 'id' query parameter"}), 400
         
     from .config import OUTPUTS_DIR
-    # explain_local requires either data_path or experiment_dict. If we only have exp_id, we need to load from DB and pass experiment_dict or pass the DB output to explain_local?
-    # explain.py doesn't have a direct "load from DB" yet, so let's load from DB and pass to explain_local.
-    df = load_experiment_features(limit=50) # Get recent history
+    owner_id, api_key_id = _tenant_scope()
+    df = load_experiment_features(limit=50, owner_id=owner_id, api_key_id=api_key_id) # Get recent history
     if df.empty:
         return jsonify({"error": "No data in DB to explain"}), 404
         

@@ -73,6 +73,12 @@ export default function MLInsightsPage() {
           fetch(`/api/ml/explain/global`, { signal: controller.signal }),
         ])
 
+        if (predRes.status === 401 || forecastRes.status === 401 || explRes.status === 401) {
+          throw new Error("Sign in or set an API key to view your tenant-scoped ML insights.")
+        }
+        if (predRes.status === 503 || forecastRes.status === 503 || explRes.status === 503) {
+          throw new Error("ML API is offline. Start the Go controller or Python ML service to enable predictions.")
+        }
         if (!predRes.ok || !forecastRes.ok || !explRes.ok) {
           throw new Error("One or more ML API endpoints failed to respond.")
         }
@@ -161,6 +167,10 @@ export default function MLInsightsPage() {
                 <div className="h-[300px] w-full">
                   {loading ? (
                     <div className="flex h-full items-center justify-center">Loading...</div>
+                  ) : chartData.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                      No experiment history yet — run an experiment to populate ML predictions.
+                    </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
@@ -191,6 +201,10 @@ export default function MLInsightsPage() {
               <CardContent>
                 {loading ? (
                   <div className="py-4 text-center">Loading...</div>
+                ) : explanations.length === 0 ? (
+                  <div className="py-4 text-center text-sm text-muted-foreground">
+                    Feature importance appears after enough experiments are recorded.
+                  </div>
                 ) : (
                   <div className="space-y-4">
                     {explanations.map((exp, i) => (

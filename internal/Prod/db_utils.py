@@ -121,11 +121,31 @@ def _extract_from_payload(row: dict) -> dict:
     return feat
 
 
+def _build_owner_filter(owner_id: str | None = None, api_key_id: str | None = None):
+    """Build parameterized SQL WHERE clauses for multi-tenant experiment scoping."""
+    clauses = []
+    params = []
+    clean_owner = (owner_id or "").strip()
+    clean_key = (api_key_id or "").strip()
+    if clean_owner:
+        clauses.append("e.api_key_id IN (SELECT id FROM api_keys WHERE owner_id = %s::uuid)")
+        params.append(clean_owner)
+    elif clean_key:
+        clauses.append("e.api_key_id = %s::uuid")
+        params.append(clean_key)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where_sql, params
+
+
 # ── Primary loader: from backend_status_metrics JSON ─────────────────────────
 
-def _load_from_status_metrics(limit: int = None, desc: bool = False) -> pd.DataFrame:
+def _load_from_status_metrics(limit: int = None, desc: bool = False, owner_id: str = None, api_key_id: str = None) -> pd.DataFrame:
     order = "DESC" if desc else "ASC"
-    limit_clause = f"LIMIT {int(limit)}" if limit else ""
+    where_sql, params = _build_owner_filter(owner_id, api_key_id)
+    limit_sql = ""
+    if limit:
+        limit_sql = "LIMIT %s"
+        params.append(int(limit))
 
     query = f"""
         SELECT
@@ -141,14 +161,15 @@ def _load_from_status_metrics(limit: int = None, desc: bool = False) -> pd.DataF
             e.created_at           AS created_at
         FROM backend_status_metrics bsm
         JOIN experiments e ON bsm.experiment_id = e.id
+        {where_sql}
         ORDER BY e.created_at {order}
-        {limit_clause}
+        {limit_sql}
     """
 
     with get_db_connection() as conn:
         rows = []
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(query, params)
             rows = cur.fetchall()
 
     if not rows:
@@ -164,9 +185,13 @@ def _load_from_status_metrics(limit: int = None, desc: bool = False) -> pd.DataF
 
 # ── Fallback loader: from metrics_aggregated JOIN (original approach) ─────────
 
-def _load_from_aggregated(limit: int = None, desc: bool = False) -> pd.DataFrame:
+def _load_from_aggregated(limit: int = None, desc: bool = False, owner_id: str = None, api_key_id: str = None) -> pd.DataFrame:
     order = "DESC" if desc else "ASC"
-    limit_clause = f"LIMIT {int(limit)}" if limit else ""
+    where_sql, params = _build_owner_filter(owner_id, api_key_id)
+    limit_sql = ""
+    if limit:
+        limit_sql = "LIMIT %s"
+        params.append(int(limit))
 
     query = f"""
         SELECT
@@ -192,14 +217,15 @@ def _load_from_aggregated(limit: int = None, desc: bool = False) -> pd.DataFrame
         FROM experiments e
         JOIN metrics_aggregated   m ON e.id = m.experiment_id
         JOIN experiment_summary   s ON e.id = s.experiment_id
+        {where_sql}
         GROUP BY e.id, e.max_intensity, e.max_stable_intensity, e.breaking_intensity,
                  s.blast_radius, s.cascade_depth, s.system_severity, s.total_requests, e.created_at
         ORDER BY e.created_at {order}
-        {limit_clause}
+        {limit_sql}
     """
 
     with get_db_connection() as conn:
-        df = pd.read_sql(query, conn)
+        df = pd.read_sql(query, conn, params=params)
 
     if desc and not df.empty:
         df = df.sort_values("date").reset_index(drop=True)
@@ -207,20 +233,69 @@ def _load_from_aggregated(limit: int = None, desc: bool = False) -> pd.DataFrame
     return df
 
 
+def _load_from_platform_status(limit: int = None, desc: bool = False, owner_id: str = None, api_key_id: str = None) -> pd.DataFrame:
+    """Fallback for frontend/android experiments when backend metrics are absent."""
+    order = "DESC" if desc else "ASC"
+    where_sql, params = _build_owner_filter(owner_id, api_key_id)
+    limit_sql = ""
+    if limit:
+        limit_sql = "LIMIT %s"
+        params.append(int(limit))
+
+    platform_clause = "(fsm.experiment_id IS NOT NULL OR asm.experiment_id IS NOT NULL)"
+    combined_where = f"WHERE {platform_clause}" if not where_sql else f"{where_sql} AND {platform_clause}"
+
+    query = f"""
+        SELECT
+            e.id::text AS experiment_id,
+            COALESCE(e.max_intensity, 0) AS fault_intensity,
+            COALESCE(e.max_stable_intensity, 0) AS max_stable_intensity,
+            COALESCE(e.breaking_intensity, 0) AS breaking_intensity,
+            0.0 AS blast_radius_percent,
+            0 AS cascade_depth,
+            COALESCE(NULLIF(asm.severity, ''), NULLIF(fsm.frontend_status, ''), 'low') AS system_severity,
+            0 AS total_requests,
+            COALESCE(fsm.failsafe_score, asm.failsafe_score, 80.0) AS stability_score,
+            1.0 AS latency_ratio,
+            0.0 AS error_delta,
+            0 AS impact_order,
+            0.0 AS avg_cpu_percent,
+            0.0 AS max_cpu_percent,
+            0.0 AS avg_memory_mb,
+            0.0 AS max_memory_mb,
+            1 AS total_endpoints,
+            CASE WHEN COALESCE(fsm.failsafe_score, asm.failsafe_score, 100.0) < 75.0 THEN 1.0 ELSE 0.0 END AS degraded_fraction,
+            e.created_at AS date
+        FROM experiments e
+        LEFT JOIN frontend_status_metrics fsm ON fsm.experiment_id = e.id
+        LEFT JOIN android_status_metrics asm ON asm.experiment_id = e.id
+        {combined_where}
+        ORDER BY e.created_at {order}
+        {limit_sql}
+    """
+
+    with get_db_connection() as conn:
+        df = pd.read_sql(query, conn, params=params)
+
+    if desc and not df.empty:
+        df = df.sort_values("date").reset_index(drop=True)
+    return df
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def load_experiment_features(limit: int = None, desc: bool = False) -> pd.DataFrame:
+def load_experiment_features(limit: int = None, desc: bool = False, owner_id: str = None, api_key_id: str = None) -> pd.DataFrame:
     """
     Load experiment features for inference.
 
     Strategy:
       1. Try metrics_aggregated JOIN (used after live Go backend runs)
       2. Fall back to extracting from backend_status_metrics JSON payload
-         (used when loading from a DB dump)
+      3. Fall back to frontend_status_metrics / android_status_metrics
     """
     # Try aggregated first
     try:
-        df = _load_from_aggregated(limit=limit, desc=desc)
+        df = _load_from_aggregated(limit=limit, desc=desc, owner_id=owner_id, api_key_id=api_key_id)
         if not df.empty:
             print(f"[db_utils] Loaded {len(df)} experiments from metrics_aggregated")
             df["date"] = pd.to_datetime(df["date"])
@@ -231,13 +306,24 @@ def load_experiment_features(limit: int = None, desc: bool = False) -> pd.DataFr
 
     # Fall back to status_payload JSON
     try:
-        df = _load_from_status_metrics(limit=limit, desc=desc)
+        df = _load_from_status_metrics(limit=limit, desc=desc, owner_id=owner_id, api_key_id=api_key_id)
         if not df.empty:
             print(f"[db_utils] Loaded {len(df)} experiments from backend_status_metrics payload")
             _fill_numeric(df)
             return df
     except Exception as e:
         print(f"[db_utils] backend_status_metrics unavailable: {e}")
+
+    # Fall back to frontend/android status metrics
+    try:
+        df = _load_from_platform_status(limit=limit, desc=desc, owner_id=owner_id, api_key_id=api_key_id)
+        if not df.empty:
+            print(f"[db_utils] Loaded {len(df)} experiments from platform status metrics")
+            df["date"] = pd.to_datetime(df["date"])
+            _fill_numeric(df)
+            return df
+    except Exception as e:
+        print(f"[db_utils] platform_status_metrics unavailable: {e}")
 
     print("[db_utils] No experiment data found in database.")
     return pd.DataFrame()

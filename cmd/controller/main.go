@@ -144,6 +144,12 @@ func main() {
 	http.HandleFunc("/experiments/history/share", wrapUserOrKey("share_experiment", startRoles, handlers.ExperimentHistoryShareHandler(orch)))
 	http.HandleFunc("/experiments/shared", handlers.SharedExperimentHandler(orch))
 
+	mlBaseURL := strings.TrimSpace(os.Getenv("ML_API_BASE_URL"))
+	if mlBaseURL == "" {
+		mlBaseURL = "http://127.0.0.1:5000"
+	}
+	http.HandleFunc("/ml/", wrapUserOrKey("read_ml", metricsRoles, handlers.MLScopedProxyHandler(mlBaseURL)))
+
 	srv := &http.Server{
 		Addr:              "127.0.0.1:8000",
 		ReadHeaderTimeout: 10 * time.Second,
